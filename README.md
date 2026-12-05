@@ -45,7 +45,7 @@ shared/     match.json (kurgusal demo maçı), ABI, deployment adresleri
 ## Yerelde çalıştırma
 
 ```bash
-cd contracts && npm i && npm test          # 10 test
+cd contracts && npm i && npm test          # 9 test
 npm run node                                # 400 ms'de bir blok üreten yerel zincir
 npm run deploy:localhost                    # (ayrı terminal)
 cd ../server && npm i && npm run dev        # oracle + botlar + API (:8787)
