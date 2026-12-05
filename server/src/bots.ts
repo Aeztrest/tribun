@@ -28,7 +28,8 @@ export class Bots {
   private enabled = true;
   private noise?: NodeJS.Timeout;
 
-  constructor(private count: number) {
+  /** `isLive` lets bots trade only during a match, so an idle server does not burn MON. */
+  constructor(private count: number, private isLive: () => boolean = () => true) {
     if (count <= 0) return;
     const mnemonic = NETWORK === "localhost" ? HARDHAT_MNEMONIC : process.env.BOT_MNEMONIC;
     if (!mnemonic) {
@@ -98,7 +99,7 @@ export class Bots {
   }
 
   private async noiseTrade() {
-    if (!this.enabled) return;
+    if (!this.enabled || !this.isLive()) return;
     const free = this.idle();
     if (!free.length) return;
     const b = free[rand(free.length)];

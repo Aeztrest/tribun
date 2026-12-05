@@ -53,7 +53,7 @@ const state = {
   busy: false,
 };
 
-const bots = new Bots(Number(process.env.BOTS ?? (NETWORK === "localhost" ? 20 : 0)));
+const bots = new Bots(Number(process.env.BOTS ?? (NETWORK === "localhost" ? 20 : 0)), () => state.status === "live");
 
 async function chainStatus(id: number): Promise<number> {
   return Number(await publicClient.readContract({ address: market, abi, functionName: "matchStatus", args: [BigInt(id)] }));

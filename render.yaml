@@ -22,10 +22,10 @@ services:
       - key: ADMIN_TOKEN
         generateValue: true
       - key: BOTS
-        value: "10"
+        value: "6"
       - key: BOT_FUND
-        value: "0.3"
+        value: "0.2"
       - key: FAUCET_AMOUNT
-        value: "0.5"
+        value: "0.2"
       - key: FAUCET_MAX
-        value: "60"
+        value: "40"
