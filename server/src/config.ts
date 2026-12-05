@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import {
   createPublicClient,
   createWalletClient,
+  fallback,
   http,
   type Abi,
   type Account,
@@ -36,7 +37,29 @@ const HARDHAT_KEYS = {
 export const HARDHAT_MNEMONIC = "test test test test test test test test test test test junk";
 
 export const chain: Chain = isLocal ? hardhat : monadTestnet;
-export const rpcUrl = isLocal ? "http://127.0.0.1:8545" : process.env.MONAD_RPC_URL || "https://testnet-rpc.monad.xyz";
+
+// No paid RPC: spread load over the free public Monad Testnet endpoints and fall through to the
+// next one on 429. Only some of them accept eth_sendRawTransactionSync, so writes use those.
+const list = (v: string | undefined, d: string[]) => (v ? v.split(",").map((x) => x.trim()).filter(Boolean) : d);
+export const READ_RPCS = isLocal
+  ? ["http://127.0.0.1:8545"]
+  : list(process.env.READ_RPCS, [
+      "https://testnet-rpc.monad.xyz",
+      "https://rpc-testnet.monadinfra.com",
+      "https://rpc.ankr.com/monad_testnet",
+      "https://monad-testnet.drpc.org",
+    ]);
+export const WRITE_RPCS = isLocal
+  ? ["http://127.0.0.1:8545"]
+  : list(process.env.WRITE_RPCS, ["https://testnet-rpc.monad.xyz", "https://rpc-testnet.monadinfra.com", "https://rpc.ankr.com/monad_testnet"]);
+if (process.env.MONAD_RPC_URL && !isLocal) {
+  READ_RPCS.unshift(process.env.MONAD_RPC_URL);
+  WRITE_RPCS.unshift(process.env.MONAD_RPC_URL);
+}
+for (const l of [READ_RPCS, WRITE_RPCS]) l.splice(0, l.length, ...new Set(l));
+export const rpcUrl = WRITE_RPCS[0];
+const pool = (urls: string[]) =>
+  urls.length === 1 ? http(urls[0], { retryCount: 3 }) : fallback(urls.map((u) => http(u, { retryCount: 1, timeout: 15_000 })), { retryCount: 2 });
 
 function readJson<T>(rel: string): T {
   const file = path.join(ROOT, rel);
@@ -73,8 +96,8 @@ function key(name: "DEPLOYER_KEY" | "ORACLE_KEY", local: Hex): Hex {
 export const deployerAccount: Account = privateKeyToAccount(key("DEPLOYER_KEY", HARDHAT_KEYS.deployer));
 export const oracleAccount: Account = privateKeyToAccount(key("ORACLE_KEY", HARDHAT_KEYS.oracle));
 
-export const publicClient = createPublicClient({ chain, transport: http(rpcUrl), pollingInterval: 400 });
+export const publicClient = createPublicClient({ chain, transport: pool(READ_RPCS), pollingInterval: 400 });
 export const walletFor = (account: Account) =>
-  createWalletClient({ account, chain, transport: http(rpcUrl), pollingInterval: 400 });
+  createWalletClient({ account, chain, transport: pool(WRITE_RPCS), pollingInterval: 400 });
 
 export const PORT = Number(process.env.PORT || 8787);

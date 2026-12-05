@@ -18,13 +18,13 @@
   "license": "ISC",
   "type": "module",
   "dependencies": {
+    "tsx": "^4.23.15",
     "viem": "^2.58.10",
     "ws": "^8.23.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
     "@types/ws": "^8.18.2",
-    "tsx": "^4.23.15",
     "typescript": "~5.8"
   }
 }

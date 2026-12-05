@@ -12,6 +12,7 @@ import {
   type MatchEventSpec,
 } from "./config.js";
 import { send, waitBlocksAfter, write } from "./tx.js";
+import { batchRead } from "./feed.js";
 
 // Simulation bots. They are labelled as bots in the UI. They trade a little all the time and
 // pile into the scorer right after a goal, which both creates the burst we want to show on
@@ -57,15 +58,10 @@ export class Bots {
     for (const b of this.bots) {
       const bal = await publicClient.getBalance({ address: b.account.address });
       if (bal < min / 2n) await waitBlocksAfter(await send(deployer, b.account.address, min));
-      for (const p of match.players) {
-        const held = (await publicClient.readContract({
-          address: deployment.address,
-          abi,
-          functionName: "balanceOf",
-          args: [BigInt(p.id), b.account.address],
-        })) as bigint;
-        if (held > 0n) b.holdings.set(p.id, Number(held));
-      }
+      const held = (await batchRead(
+        match.players.map((p) => ({ functionName: "balanceOf", args: [BigInt(p.id), b.account.address] })),
+      )) as bigint[];
+      match.players.forEach((p, i) => held[i] > 0n && b.holdings.set(p.id, Number(held[i])));
     }
     console.log(`bots: ${this.bots.length} ready (${formatEther(min)} MON each)`);
     this.noise = setInterval(() => void this.noiseTrade(), 1500);

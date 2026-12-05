@@ -25,6 +25,11 @@ export type MatchData = {
   events: { minute: number; kind: string; player: number }[];
 };
 
+/** Where the Tribün server lives. Empty = same origin (local dev through the Vite proxy);
+ *  on Vercel set VITE_SERVER_URL to the Render service, e.g. https://tribun-server.onrender.com */
+export const SERVER = String(import.meta.env.VITE_SERVER_URL || "").replace(/\/$/, "");
+export const api = (path: string) => `${SERVER}/api${path}`;
+
 export type AppConfig = {
   network: string;
   chainId: number;
@@ -38,6 +43,7 @@ export type AppConfig = {
   bots: Address[];
   oracle: Address;
   snapshotDelay: number;
+  adminLocked?: boolean;
 };
 
 export const EVENT_KINDS = ["Goal", "Assist", "Save", "CleanSheet", "YellowCard", "RedCard", "OwnGoal"] as const;
@@ -60,9 +66,10 @@ export type Chainctx = {
 };
 
 export async function loadChain(): Promise<Chainctx> {
-  const config = (await (await fetch("/api/config")).json()) as AppConfig;
-  // Local chain goes through the Vite proxy so phones on the same Wi-Fi work too.
-  const rpcUrl = config.network === "localhost" ? `${location.origin}/rpc` : config.rpcUrl;
+  const config = (await (await fetch(api("/config"))).json()) as AppConfig;
+  // Local chain goes through the Vite proxy; on testnet transactions go through the server's
+  // RPC proxy, which spreads them over the free public RPCs.
+  const rpcUrl = config.network === "localhost" ? `${location.origin}/rpc` : api("/rpc");
   const chain = defineChain({
     id: config.chainId,
     name: config.chainName,
@@ -86,9 +93,36 @@ export async function loadChain(): Promise<Chainctx> {
 
 let syncSupported = true;
 
+// Monad reserve balance: an account under 10 MON may only dip below its reserve if it sent no
+// other transaction in the last 3 blocks (~1.2 s); otherwise the transaction reverts. Phone
+// wallets hold well under 10 MON, so we space our own transactions at least that far apart.
+const RESERVE_GAP_MS = 1400;
+let lastTxAt = 0;
+let chainTail: Promise<unknown> = Promise.resolve();
+
 /** Sends a contract write and returns the receipt plus how long it took. Uses Monad's
  *  eth_sendRawTransactionSync (receipt in the same call) and falls back where it is missing. */
 export async function writeTimed(
+  ctx: Chainctx,
+  functionName: string,
+  args: readonly unknown[],
+  value?: bigint,
+): Promise<{ receipt: TransactionReceipt; ms: number; sync: boolean }> {
+  // One transaction at a time, spaced by the reserve-balance gap.
+  const run = chainTail.then(async () => {
+    const wait = lastTxAt + RESERVE_GAP_MS - Date.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    try {
+      return await sendNow(ctx, functionName, args, value);
+    } finally {
+      lastTxAt = Date.now();
+    }
+  });
+  chainTail = run.catch(() => undefined);
+  return run;
+}
+
+async function sendNow(
   ctx: Chainctx,
   functionName: string,
   args: readonly unknown[],
@@ -142,7 +176,7 @@ async function flush() {
   const batch = queue.splice(0, 150);
   if (queue.length) schedule();
   try {
-    const res = await fetch("/api/read", {
+    const res = await fetch(api("/read"), {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ calls: batch.map((c) => ({ functionName: c.functionName, args: toWire(c.args) })) }),
@@ -168,7 +202,7 @@ export function read<T>(_ctx: Chainctx, functionName: string, args: readonly unk
 }
 
 export async function monBalance(address: string): Promise<bigint> {
-  const res = await fetch(`/api/balance/${address}`);
+  const res = await fetch(api(`/balance/${address}`));
   return reviveBig(await res.json()).balance as bigint;
 }
 
@@ -185,5 +219,6 @@ export function errorText(e: any): string {
   if (/insufficient funds/i.test(s)) return "Bakiye yetersiz. Cüzdanı doldur.";
   if (/SlippageExceeded/.test(s)) return "Fiyat bu sırada değişti, tekrar dene.";
   if (/InsufficientShares/.test(s)) return "Bu kadar hissen yok.";
+  if (/geri alındı/.test(s)) return "İşlem geri alındı; bir saniye bekleyip tekrar dene.";
   return s.length > 120 ? s.slice(0, 120) + "…" : s;
 }

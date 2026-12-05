@@ -73,6 +73,23 @@ yayar, okumaları tek multicall ile yanıtlar (herkese açık RPC 429 döndürü
 yalnızca işlem göndermek için gider; yoğun demoda `PUBLIC_RPC_URL` ile sağlayıcı anahtarlı
 bir RPC verin.
 
+## Yayına alma (Render + Vercel)
+
+**Sunucu, Render (ücretsiz):** Dashboard → New → Blueprint → bu repo (`render.yaml`).
+`DEPLOYER_KEY`, `ORACLE_KEY`, `BOT_MNEMONIC` değerlerini yerel `.env`'den girin; `ADMIN_TOKEN`
+otomatik üretilir (demo kontrol şifresi, Render'ın Environment sekmesinde görünür).
+Ücretsiz plan 15 dk istek gelmezse uyur: demodan birkaç dakika önce adresi açın.
+
+**Arayüz, Vercel:** New Project → bu repo → Root Directory `web` →
+Environment Variable `VITE_SERVER_URL=https://<render-servis-adı>.onrender.com` → Deploy.
+
+**Ücretli RPC yok:** sunucu okumaları 4 ücretsiz Monad Testnet RPC'sine dağıtır ve 429'da
+sıradakine geçer; telefonların işlemleri de sunucunun `/api/rpc` vekilinden aynı yolla gider.
+
+**10 MON kuralı:** telefon cüzdanları 10 MON'un altında. Monad bu durumda aynı hesabın 3 blok
+(~1,2 sn) içindeki ikinci harcamasını geri alır; arayüz ve botlar işlemlerini bu yüzden en az
+1,4 sn arayla gönderir.
+
 ## Demo akışı (3 dk)
 
 1. Telefon ekranında golcüden 5 hisse al; onay süresi ms olarak görünür.

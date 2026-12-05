@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { errorText, KIND_TR, mon, short, writeTimed, type Player } from "./chain";
+import { api, errorText, KIND_TR, mon, short, writeTimed, type Player } from "./chain";
 import { buyTotal, sellPayout, useStore, type Store } from "./store";
 import { Scoreboard, Sparkline, changePct } from "./ui";
 
@@ -71,7 +71,7 @@ export function Phone({ store }: { store: Store }) {
   async function fund() {
     setBusy("fund");
     try {
-      const res = await fetch("/api/fund", {
+      const res = await fetch(api("/fund"), {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ address: ctx.account.address }),

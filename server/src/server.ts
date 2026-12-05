@@ -12,7 +12,9 @@ import {
   oracleAccount,
   PORT,
   publicClient,
+  READ_RPCS,
   walletFor,
+  WRITE_RPCS,
   type MatchEventSpec,
 } from "./config.js";
 import { send, waitBlocksAfter, write } from "./tx.js";
@@ -158,9 +160,12 @@ const funded = new Set<string>();
 const FAUCET_AMOUNT = parseEther(process.env.FAUCET_AMOUNT || (NETWORK === "localhost" ? "20" : "0.5"));
 let faucetQueue: Promise<unknown> = Promise.resolve();
 
+const FAUCET_MAX = Number(process.env.FAUCET_MAX || (NETWORK === "localhost" ? 1000 : 60));
+
 async function fund(address: Address) {
   const k = address.toLowerCase();
   if (funded.has(k)) throw new Error("Bu cüzdan zaten dolduruldu.");
+  if (funded.size >= FAUCET_MAX) throw new Error("Demo musluğu doldu; ekipten MON iste.");
   funded.add(k);
   const job = faucetQueue.then(() => send(deployer, address, FAUCET_AMOUNT));
   faucetQueue = job.catch(() => undefined);
@@ -175,6 +180,56 @@ async function fund(address: Address) {
 }
 
 // ---- HTTP + WebSocket -----------------------------------------------------------------
+
+// Browser transactions go through this proxy: it uses the primary free RPC and moves on to the
+// next one on 429, so phones in a crowded room are not each rate-limited on their own.
+const RPC_METHODS = new Set([
+  "eth_chainId",
+  "eth_blockNumber",
+  "eth_getBlockByNumber",
+  "eth_getTransactionCount",
+  "eth_estimateGas",
+  "eth_gasPrice",
+  "eth_maxPriorityFeePerGas",
+  "eth_feeHistory",
+  "eth_call",
+  "eth_getBalance",
+  "eth_getTransactionReceipt",
+  "eth_sendRawTransaction",
+  "eth_sendRawTransactionSync",
+]);
+
+async function proxyRpc(body: any): Promise<unknown> {
+  const calls = Array.isArray(body) ? body : [body];
+  if (!calls.length || calls.length > 20 || calls.some((c) => !RPC_METHODS.has(c?.method))) {
+    return { jsonrpc: "2.0", id: calls[0]?.id ?? null, error: { code: -32601, message: "method not allowed" } };
+  }
+  const sending = calls.some((c) => String(c.method).startsWith("eth_sendRaw"));
+  const upstreams = sending ? WRITE_RPCS : READ_RPCS;
+  let last: unknown;
+  for (let i = 0; i < upstreams.length; i++) {
+    // Primary first, next only on 429/5xx: hopping between RPCs could return a stale nonce.
+    const url = upstreams[i];
+    try {
+      const r = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (r.status === 429 || r.status >= 500) {
+        last = { status: r.status };
+        continue;
+      }
+      return await r.json();
+    } catch (e) {
+      last = e;
+    }
+  }
+  return { jsonrpc: "2.0", id: calls[0]?.id ?? null, error: { code: -32005, message: `all RPCs busy (${String((last as any)?.status ?? last)})` } };
+}
+
+const ADMIN_TOKEN = process.env.ADMIN_TOKEN || "";
 
 const READABLE = new Set(["players", "balanceOf", "balanceAt", "claimable", "prizePool", "buyQuote", "sellQuote", "spotPrice"]);
 
@@ -218,6 +273,7 @@ function publicConfig() {
     bots: bots.addresses(),
     oracle: oracleAccount.address,
     snapshotDelay: 25,
+    adminLocked: Boolean(ADMIN_TOKEN),
   };
 }
 
@@ -229,7 +285,7 @@ async function readBody(req: http.IncomingMessage): Promise<any> {
 
 const server = http.createServer(async (req, res) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Headers", "content-type");
+  res.setHeader("Access-Control-Allow-Headers", "content-type, x-admin-token");
   if (req.method === "OPTIONS") return res.end();
   const reply = (code: number, body: unknown) => {
     res.writeHead(code, { "content-type": "application/json" });
@@ -239,6 +295,8 @@ const server = http.createServer(async (req, res) => {
     const url = (req.url || "/").replace(/^\/api/, "");
     if (req.method === "GET" && url === "/config") return reply(200, publicConfig());
     if (req.method === "GET" && url === "/state") return reply(200, snapshot());
+    if (req.method === "GET" && (url === "/" || url === "/health")) return reply(200, { ok: true, network: NETWORK, market });
+    if (req.method === "POST" && url === "/rpc") return reply(200, await proxyRpc(await readBody(req)));
     if (req.method === "POST" && url === "/read") {
       const calls = parseCalls(await readBody(req));
       if (calls.some((c) => !READABLE.has(c.functionName))) return reply(400, { error: "not allowed" });
@@ -257,6 +315,7 @@ const server = http.createServer(async (req, res) => {
       return reply(200, await fund(address));
     }
     if (req.method === "POST" && url === "/control") {
+      if (ADMIN_TOKEN && req.headers["x-admin-token"] !== ADMIN_TOKEN) return reply(401, { error: "Yönetici şifresi yanlış" });
       const { action, value } = await readBody(req);
       if (action === "start") await start();
       else if (action === "pause" && state.status === "live") state.status = "paused";

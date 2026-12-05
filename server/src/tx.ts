@@ -7,7 +7,33 @@ let syncSupported = true;
 
 export type SentTx = { receipt: TransactionReceipt; ms: number; sync: boolean };
 
-export async function write(
+// Monad reserve balance: an account under 10 MON reverts if it dips below its reserve within
+// 3 blocks (~1.2 s) of its previous transaction. Bots and test wallets hold less than 10 MON,
+// so each account's transactions are queued and spaced at least that far apart.
+const RESERVE_GAP_MS = 1400;
+const lanes = new Map<string, { tail: Promise<unknown>; lastAt: number }>();
+
+export function write(
+  wallet: WalletClient,
+  params: { address: Address; abi: Abi; functionName: string; args?: readonly unknown[]; value?: bigint },
+): Promise<SentTx> {
+  const key = wallet.account!.address.toLowerCase();
+  const lane = lanes.get(key) || { tail: Promise.resolve(), lastAt: 0 };
+  lanes.set(key, lane);
+  const run = lane.tail.then(async () => {
+    const wait = lane.lastAt + RESERVE_GAP_MS - Date.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    try {
+      return await writeNow(wallet, params);
+    } finally {
+      lane.lastAt = Date.now();
+    }
+  });
+  lane.tail = run.catch(() => undefined);
+  return run;
+}
+
+async function writeNow(
   wallet: WalletClient,
   params: { address: Address; abi: Abi; functionName: string; args?: readonly unknown[]; value?: bigint },
 ): Promise<SentTx> {
@@ -16,6 +42,7 @@ export async function write(
   if (syncSupported) {
     try {
       const receipt = (await (wallet as any).writeContractSync(base)) as TransactionReceipt;
+      if (receipt.status !== "success") throw new Error(`reverted: ${params.functionName} ${receipt.transactionHash}`);
       return { receipt, ms: Math.round(performance.now() - started), sync: true };
     } catch (e: any) {
       const msg = String(e?.details || e?.shortMessage || e?.message || e);
@@ -25,6 +52,7 @@ export async function write(
   }
   const hash = await wallet.writeContract(base);
   const receipt = await publicClient.waitForTransactionReceipt({ hash, pollingInterval: 100 });
+  if (receipt.status !== "success") throw new Error(`reverted: ${params.functionName} ${hash}`);
   return { receipt, ms: Math.round(performance.now() - started), sync: false };
 }
 

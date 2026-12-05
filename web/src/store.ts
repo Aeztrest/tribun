@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { parseEventLogs, type Address, type Hex, type Log } from "viem";
-import { monBalance, read, type Chainctx, EVENT_KINDS } from "./chain";
+import { monBalance, read, SERVER, type Chainctx, EVENT_KINDS } from "./chain";
 
 export const BASE_PRICE = 10n ** 16n; // 0.01 MON
 export const SLOPE = 5n * 10n ** 14n; // 0.0005 MON
@@ -131,7 +131,7 @@ export class Store {
 
   private connectWs() {
     const proto = location.protocol === "https:" ? "wss" : "ws";
-    const ws = new WebSocket(`${proto}://${location.host}/ws`);
+    const ws = new WebSocket(SERVER ? `${SERVER.replace(/^http/, "ws")}/ws` : `${proto}://${location.host}/ws`);
     ws.onopen = () => this.set({ connected: true });
     ws.onclose = () => {
       this.set({ connected: false });

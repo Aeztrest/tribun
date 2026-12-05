@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { short } from "./chain";
+import { api, short } from "./chain";
 import { useStore, type Store } from "./store";
 import { Scoreboard } from "./ui";
 
@@ -8,12 +8,13 @@ export function Admin({ store }: { store: Store }) {
   const s = useStore(store, (x) => x);
   const { config } = store.ctx;
   const [msg, setMsg] = useState("");
+  const [token, setToken] = useState(localStorage.getItem("tribun.admin") || "");
 
   async function control(action: string, value?: unknown) {
     setMsg("…");
-    const res = await fetch("/api/control", {
+    const res = await fetch(api("/control"), {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", "x-admin-token": token },
       body: JSON.stringify({ action, value }),
     });
     const body = await res.json();
@@ -25,6 +26,20 @@ export function Admin({ store }: { store: Store }) {
     <div className="admin">
       <Scoreboard match={config.match} server={s.server} connected={s.connected} pool={s.pool} />
       <h2>Demo kontrol</h2>
+      {config.adminLocked && (
+        <div className="grid">
+          <input
+            className="token"
+            type="password"
+            placeholder="Yönetici şifresi"
+            value={token}
+            onChange={(e) => {
+              setToken(e.target.value);
+              localStorage.setItem("tribun.admin", e.target.value);
+            }}
+          />
+        </div>
+      )}
       <div className="grid">
         <button className="primary" onClick={() => control("start")} disabled={st === "live"}>
           {st === "ended" ? "Yeni maç başlat" : "Maçı başlat"}
