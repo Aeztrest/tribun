@@ -1,122 +1,116 @@
-# Tribün
+# Tribün Live
 
-**Maçı izlerken futbolcu hissesi al, her golde temettün saniyeler içinde cüzdanına düşsün.**
+**Maç canlı akar, yapay zekâ analist tehlikeli anı yakalar, tribün birkaç saniye içinde Evet/Hayır tahmin eder.**
 
-Tribün, Monad üzerinde canlı maç içi bir futbolcu hissesi piyasası. Her oyuncunun hissesi bir
-bonding curve ile fiyatlanır, her al/sat %3 ücretle ödül havuzunu doldurur, maç olayları (gol,
-asist, kurtarış) havuzun bir kısmını o oyuncunun hisse sahiplerine anında dağıtır.
-
-> Oyuncu hissesi kategorisi [Football.fun](https://football.fun)'dan (Base) geliyor. Bizim
-> katkımız maç *içinde* fiyatlama, olay başına temettü ve gecikme arbitrajına karşı snapshot.
+Tribün Live, Monad üzerinde futbol için anlık bir tahmin piyasası. Atak ceza sahasına girdiğinde,
+korner ya da penaltı çıktığında analist bir soru açar: *"Bu atak şutla bitecek mi?"* Fiyat
+kalabalığın görüşüdür (Evet 30¢ = %30). Tahmin, an gelmeden zincirde kilitlenir; doğru bilenler
+havuzu paylaşır ve kazanç cüzdana kendiliğinden düşer.
 
 | | |
 | --- | --- |
 | Ağ | Monad Testnet (chainId 10143) |
-| Kontrat | `TribunMarket` — [`0x847981de5e32d7b6562b2f96403cc779c47880a9`](https://testnet.monadexplorer.com/address/0x847981de5e32d7b6562b2f96403cc779c47880a9) |
-| Doğrulama | [Sourcify full match](https://testnet.monadexplorer.com/contracts/full_match/10143/0x847981de5e32d7b6562b2f96403cc779c47880a9/) |
+| Kontrat | `TribunPredict` — [`0x5ab9fbdcb1cae9b66b3b72d03b2d9c158f8f5f91`](https://testnet.monadexplorer.com/address/0x5ab9fbdcb1cae9b66b3b72d03b2d9c158f8f5f91) |
+| Doğrulama | [Sourcify full match](https://testnet.monadexplorer.com/contracts/full_match/10143/0x5ab9fbdcb1cae9b66b3b72d03b2d9c158f8f5f91/) |
 | Oracle | `0xe02AF9A50F29C36C2CE4f7e637B06CAfF80E82f3` |
+
+## Nasıl çalışır
+
+1. **Fırsat motoru** (`tools/build_markets.py`) StatsBomb olay verisinden maçın tehlikeli anlarını
+   çıkarır: ceza sahasına giren ataklar, kornerler, serbest vuruşlar, penaltılar, seri penaltı
+   vuruşları ve 10 dakikalık gol pencereleri. 2022 finali için 59 tahmin üretir; 20'si Evet ile
+   biter. Açılış olasılığı maçın kendi oranlarından ve xG'den gelir (Brier 0,189; yazı-tura 0,25).
+2. **Sunucu** maçı canlıymış gibi 1x oynatır. Tahminin zamanı gelince oracle zincirde açar, karar
+   anından en az 1,5 sn önce kilitler, an geçince gerçekte ne olduysa onunla sonuçlandırır.
+   Boş anları atlar; sunumda "Fırsata atla" ile bir sonraki ana gidilir.
+3. **Kontrat** (`TribunPredict.sol`) parimutuel Evet/Hayır havuzları tutar. Kasa her tahmine
+   0,05 MON'u açılış olasılığına göre iki tarafa koyar (fiyat ilk saniyeden anlamlıdır). Kazananlar
+   havuzun %98'ini payları oranında alır. Kimse kazanan tarafta değilse tahmin iptal, herkese iade.
+   Geç bahis iki yerden reddedilir: oracle'ın kilit işlemi ve açılışta yazılan kilit zamanı.
+
+**Dürüstlük notu:** analistin tespitleri ve açıklamaları veriden önceden üretilir ve replay'de
+canlıymış gibi açılır; arayüzde "replay demo" etiketi vardır. Gelecekteki olaylar ve sonuçlar
+tarayıcıya gönderilmez, yalnızca tahmin sonuçlandığında görünür.
 
 ## Neden Monad
 
-- Değer golden sonraki birkaç saniyede oluşur; herkes aynı anda alır. 400 ms blok ve yüksek
-  kapasite bu ani yükü taşır.
-- `eth_sendRawTransactionSync` ile makbuz gönderimle aynı çağrıda döner: "alındı" ekranı
-  bekleme olmadan gelir (`web/src/chain.ts`, `server/src/tx.ts`).
-- Gaz limit üzerinden ücretlendirildiği için kontrat döngüleri kısa tutuldu.
+- Tahmin penceresi birkaç saniye. 400 ms blok ve `eth_sendRawTransactionSync` ile bahis
+  makbuzu gönderimle aynı çağrıda döner (testnet'te ~0,5–0,8 sn).
+- Bir anda yüzlerce telefon aynı tahmine basar; yüksek kapasite bu ani yükü taşır.
+- Oracle'ın aç/kilitle/sonuçlandır döngüsü her tahmin için 3 işlem; ucuz ve hızlı olmalı.
 
-## Mekanik
+## Ekranlar
 
-- **Fiyat:** `p(s) = 0,01 + 0,0005 · s` MON. Al/sat aynı eğriden; rezerv her zaman tüm hisseleri
-  geri almaya yeter (fuzz testi var).
-- **Havuz:** her işlemden %3. Demo için sponsor tohumu (`fundPool`).
-- **Temettü:** gol %5, asist %3, kurtarış %1, gol yemeden biten maç %3 (havuzun). Kartlar ve
-  kendi kalesine gol 0; piyasa satışla cezalandırır.
-- **Adalet:** temettü, olayı yazan bloğun **25 blok (~10 sn) öncesindeki** bakiyelere dağıtılır
-  (OpenZeppelin `Checkpoints`). Golü canlı yayında görüp sonradan alan o golden pay alamaz.
+- `#/` telefon: canlı saha, tek dokunuşla Evet/Hayır, olası kazanç, sonuçlar, sıralama
+- `#/big` büyük ekran: maç videosu ya da canlı saha, üstünde açık tahmin bandı, AI günlüğü,
+  sıralama, canlı işlemler, katılım QR'ı
+- `#/admin` yönetim: hazırla, başlat, fırsata atla, hız, botlar
+- `#/demo` açılış: dönen telefon, sesli giriş
+
+## Maç videosu
+
+Yayın görüntüsü telif kapsamında; repoda ya da sitede video yoktur. İki seçenek:
+
+- Büyük ekranda **V** tuşu → hakkına sahip olduğun bir kaydı seç. Dosya yüklenmez, o bilgisayarın
+  tarayıcısında oynar. Devrelerin videodaki başlangıcını gir (`1:5.12,2:57.40,...`); video maç
+  saatini kendiliğinden izler, atlamalarda konumunu düzeltir.
+- Ya da sunucuda `VIDEO_URL` (dosya adresi veya hak sahibinin YouTube video kimliği) ve
+  `VIDEO_SYNC` ayarla.
+
+Video yoksa StatsBomb konum verisinden çizilen canlı saha gösterilir.
 
 ## Yapı
 
 ```
-contracts/  TribunMarket.sol, testler (Hardhat), deploy script
-server/     maç tekrar motoru + oracle, simülasyon botları, testnet MON musluğu, WebSocket
-web/        telefon ekranı (#/), büyük ekran (#/big), demo kontrol (#/admin)
-shared/     matches/ (oynatılacak maçlar), tracks/ (saha konumları), ABI, deployment adresleri
-tools/      import_statsbomb.py: StatsBomb açık verisinden maç üretir
+contracts/  TribunPredict.sol (+ önceki sürüm TribunMarket.sol), testler, deploy betikleri
+server/     replay saati, tahmin zamanlayıcı + oracle, botlar, musluk, WebSocket, RPC vekili
+web/        telefon, büyük ekran, yönetim, açılış
+shared/     markets/ (tahminler), matches/, tracks/ (saha konumları), ABI, deployment adresleri
+tools/      build_markets.py (fırsat motoru), import_statsbomb.py
 ```
-
-## Gerçek maç: 2022 Dünya Kupası Finali
-
-Sunucu varsayılan olarak Arjantin 3-3 Fransa finalini oynatır (`MATCH=wc2022-final`;
-kurgusal maç için `MATCH=demo`). Goller, asistler, kartlar ve kurtarışlar gerçek dakikalarında
-zincire yazılır (Messi 23', Di María 36', Mbappé 80' ve 81', Messi 108', Mbappé 118'); maç
-uzatmalar dahil 141 dakika sürer ve penaltı sonucu tabelada gösterilir. Sahadaki top ve oyuncu
-konumları, maçın her olayının kayıtlı konumundan çizilir; oyuncu değişiklikleri gerçek
-dakikasında olur. Video kullanılmaz.
-
-Sunucu açılışta bu maçın oyuncularını kontrata kaydeder ve gerekirse yeni bir maç açar.
-Başka bir maç eklemek için:
-
-```bash
-python3 tools/import_statsbomb.py <match_id> <ad> <competition_id> <season_id>
-```
-
-Veri: [StatsBomb Open Data](https://github.com/statsbomb/open-data). Ekranlarda kaynak
-olarak StatsBomb belirtilir. Testnet demosudur; oyuncular ve kulüplerle bir bağı yoktur.
 
 ## Yerelde çalıştırma
 
 ```bash
-cd contracts && npm i && npm test          # 9 test
-npm run node                                # 400 ms'de bir blok üreten yerel zincir
-npm run deploy:localhost                    # (ayrı terminal)
-cd ../server && npm i && npm run dev        # oracle + botlar + API (:8787)
-cd ../web && npm i && npm run dev           # arayüz (:5173)
-cd ../server && npm run smoke               # uçtan uca test: al → gol → temettü → talep
+cd contracts && npm i && npm test               # 16 test
+npm run node                                     # 400 ms bloklu yerel zincir
+npm run deploy:predict:localhost                 # (ayrı terminal) kontrat + 20 MON kasa
+cd ../server && npm i && npm run dev             # oracle + botlar + API (:8787)
+cd ../web && npm i && npm run dev                # arayüz (:5173)
+cd ../server && npm run smoke                    # uçtan uca: musluk → bahis → sonuç → ödeme
 ```
 
-Tarayıcıda `http://localhost:5173/#/admin` → **Maçı başlat**. Telefon için aynı Wi-Fi'dan
-`http://<bilgisayar-ip>:5173`.
+Tahminleri yeniden üretmek: `python3 tools/build_markets.py 3869685 wc2022-final`.
 
 ## Monad Testnet
 
 ```bash
-cd server && npm run setup:testnet          # .env içine yeni testnet anahtarları (git'e girmez)
-# deployer adresini https://testnet.monad.xyz musluğundan doldurun, oracle'a ~1 MON gönderin
-cd ../contracts && npm run deploy:monadTestnet
-npx hardhat verify --network monadTestnet <adres> <oracle-adresi>   # Sourcify, anahtar gerekmez
-cd ../server && npm run dev:testnet
-npm run smoke:testnet                       # testnet üzerinde uçtan uca test
+cd server && npm run setup:testnet               # .env içine testnet anahtarları (git'e girmez)
+# deployer'ı https://testnet.monad.xyz musluğundan doldur; oracle'a 10 MON'dan fazla gönder
+cd ../contracts && HOUSE_FUND=5 npm run deploy:predict:monadTestnet
+npx hardhat verify --network monadTestnet <adres> <oracle-adresi>
+cd ../server && npm run dev:testnet && npm run smoke:testnet
 ```
 
-Telefonlar zinciri kendileri sorgulamaz: sunucu logları tek noktadan okuyup WebSocket ile
-yayar, okumaları tek multicall ile yanıtlar (herkese açık RPC 429 döndürüyor). Tarayıcı RPC'ye
-yalnızca işlem göndermek için gider; yoğun demoda `PUBLIC_RPC_URL` ile sağlayıcı anahtarlı
-bir RPC verin.
+**10 MON kuralı:** Monad, 10 MON'un altındaki bir hesabın 3 blok içindeki ikinci harcamasını geri
+alır. Telefonlar ve botlar işlemlerini 1,4 sn arayla gönderir. Oracle 10 MON'un üstünde tutulur,
+böylece tahminleri art arda açıp kapatabilir.
 
-## Yayına alma (Render + Vercel)
+**Ücretli RPC yok:** sunucu okumaları ücretsiz Monad RPC'lerine dağıtır, 429'da sıradakine geçer.
+Telefonlar zinciri sorgulamaz; havuzlar ve sıralama sunucunun yaydığı loglardan, kontratın
+formülüyle tarayıcıda hesaplanır.
 
-**Sunucu, Render (ücretsiz):** Dashboard → New → Blueprint → bu repo (`render.yaml`).
-`DEPLOYER_KEY`, `ORACLE_KEY`, `BOT_MNEMONIC` değerlerini yerel `.env`'den girin; `ADMIN_TOKEN`
-otomatik üretilir (demo kontrol şifresi, Render'ın Environment sekmesinde görünür).
-Ücretsiz plan 15 dk istek gelmezse uyur: demodan birkaç dakika önce adresi açın.
+## Yayına alma
 
-**Arayüz, Vercel:** New Project → bu repo → Root Directory `web` →
-Environment Variable `VITE_SERVER_URL=https://<render-servis-adı>.onrender.com` → Deploy.
+**Sunucu, Render:** `render.yaml` blueprint. `DEPLOYER_KEY`, `ORACLE_KEY`, `BOT_MNEMONIC`
+değerlerini yerel `.env`'den gir; `ADMIN_TOKEN` otomatik üretilir.
+**Arayüz, Vercel:** Root Directory `web`, `VITE_SERVER_URL=https://<servis>.onrender.com`.
 
-**Ücretli RPC yok:** sunucu okumaları 4 ücretsiz Monad Testnet RPC'sine dağıtır ve 429'da
-sıradakine geçer; telefonların işlemleri de sunucunun `/api/rpc` vekilinden aynı yolla gider.
-
-**10 MON kuralı:** telefon cüzdanları 10 MON'un altında. Monad bu durumda aynı hesabın 3 blok
-(~1,2 sn) içindeki ikinci harcamasını geri alır; arayüz ve botlar işlemlerini bu yüzden en az
-1,4 sn arayla gönderir.
-
-## Demo akışı (3 dk)
-
-Ayrıntılı konuşma metni: [DEMO.md](DEMO.md). Kısaca: panelde **Hazırla** → projektörde `#/demo` (dönen telefon,
-sesli açılış) → **Başlat** → `#/big` → **Sonraki gole sar** (yönetmen golden ~10 sn önce ağır çekime geçer).
+Sunum akışı: [DEMO.md](DEMO.md). Tasarım ve kararlar: [PLAN-PREDICT.md](PLAN-PREDICT.md).
 
 ## Notlar
 
-- Maç, takımlar ve oyuncular **kurgusaldır**; gerçek kişi, kulüp ya da maç değildir.
-- Oracle bugün tek imza; sonraki adım birden çok veri sağlayıcı ve itiraz süresi.
+- Veri: [StatsBomb Open Data](https://github.com/statsbomb/open-data). Oyuncular ve kulüplerle bağı yoktur.
+- Oracle bugün tek imza; sonraki adım birden çok veri sağlayıcı, itiraz süresi ve gerçek
+  zamanlı veri akışında çalışan bir model.
 - Testnet uygulaması; gerçek para yok.

@@ -8,8 +8,8 @@ import { cx } from "./ui/kit";
 // the pitch lines land one by one, then the QR invites the room in. A clicker (→, PageDown,
 // space) steps through; the last step goes to the big screen.
 
-const LINES = ["Maçı izle.", "Oyuncuya yatırım yap.", "Gol olunca kazan."];
-const CHIPS = ["2022 Dünya Kupası Finali · gerçek veri", "Monad · 400 ms blok", "Cüzdan yok · ücretsiz testnet MON", "Temettü saniyeler içinde"];
+const LINES = ["Maçı izle.", "AI anı yakalar.", "Saniyede tahmin et."];
+const CHIPS = ["2022 Dünya Kupası Finali · gerçek veri", "Monad · 400 ms blok", "Cüzdan yok · ücretsiz testnet MON", "Birkaç saniyelik Evet/Hayır tahminleri"];
 const PHONE_W = 390, PHONE_H = 844, BEZEL = 12;
 
 function usePhoneScale() {
@@ -28,7 +28,11 @@ export function Demo({ store }: { store: Store }) {
   const [phase, setPhase] = useState(0); // 0 waiting, 1 phone, 2 lines, 3 chips, 4 join
   const [spin, setSpin] = useState(0);
   const k = usePhoneScale();
-  const last = useStore(store, (x) => x.chainEvents.find((e) => e.kind === "Goal"));
+  // A new market opening spins the phone: that is the moment the room should look at it.
+  const last = useStore(store, (x) => {
+    const m = x.server?.markets.filter((m) => m.phase !== "void").at(-1);
+    return m ? { key: m.chainId, team: m.team } : undefined;
+  });
   const seen = useRef<string | null>(null);
   const timers = useRef<number[]>([]);
   const joinUrl = import.meta.env.VITE_PUBLIC_URL || `${location.origin}${location.pathname}`;
@@ -72,7 +76,7 @@ export function Demo({ store }: { store: Store }) {
     return () => removeEventListener("keydown", onKey);
   });
 
-  // A goal while this screen is up: the phone does a lap and the room hears it.
+  // A new opportunity while this screen is up: the phone does a lap and the room hears it.
   useEffect(() => {
     if (!last || phase === 0) return;
     if (seen.current === null) {
@@ -81,10 +85,9 @@ export function Demo({ store }: { store: Store }) {
     }
     if (seen.current === last.key) return;
     seen.current = last.key;
-    const p = match.players.find((x) => x.id === last.playerId);
     setSpin((n) => n + 1);
     whoosh(0.9, 0.3);
-    goalFx(p ? match[p.team].color : "#f5b83d");
+    goalFx(match[last.team].color);
   }, [last?.key, phase]);
 
   return (

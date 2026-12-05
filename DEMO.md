@@ -1,33 +1,45 @@
-# Tribün · Sunum akışı (~3 dk)
+# Tribün Live · Sunum akışı (~3 dk)
 
-Ekranlar: **projektör** `…/#/demo` → `…/#/big` · **sunucunun telefonu/laptopu** `…/#/admin`
+Projektörde `#/demo`, sunucu bilgisayarında `#/admin` açık. Telefonlar QR ile katılır.
 
 ## Hazırlık (sunumdan 5 dk önce)
-1. Render sunucusunu uyandır: `…/#/admin` aç (ilk açılış ~30 sn sürebilir).
-2. Kontrol panelinde **1 · Hazırla**: yeni maç, botlar açık, 30x, yönetmen açık.
-3. Projektörde `…/#/demo` aç. Bekleme ekranında kal.
+
+1. Render adresini aç (ücretsiz plan uyuyorsa uyanır).
+2. `#/admin` → **Hazırla**: yeni tur, botlar açık, hız 1x, boşlukları atla açık.
+3. Video kullanacaksan projektör bilgisayarında `#/big` → **V** → dosyayı seç, devre başlangıçlarını gir.
+4. Büyük ekranda **Sesi aç**.
 
 ## 0:00 · Açılış (`#/demo`)
-- **Sunumu başlat** (veya kumandada →). Telefon dönerek iner, ses gelir.
-- *"Maç izlerken heyecan anlık. Ama bugün para kazandıran hiçbir şey o ana bağlı değil."*
-- Başlıklar düşerken: *"Tribün'de maçı izliyorsun, oyunculara hisse alıyorsun, gol olunca saniyeler içinde temettü alıyorsun."*
-- QR çıkınca: *"Telefonunuzu çıkarın. Cüzdan yok, kayıt yok; ücretsiz testnet MON veriyoruz."*
+
+Telefon dönerek gelir. "Maçı izle. AI anı yakalar. Saniyede tahmin et." QR ekrana gelince:
+"Telefonunuzu çıkarın, cüzdan yok, testnet MON'u biz yüklüyoruz." Sağ ok ile `#/big`.
 
 ## 0:40 · Maç başlar
-- Panelde **2 · Başlat**. Kumandada → ile büyük ekrana geç (`#/big`).
-- *"Bu, 2022 Dünya Kupası finali. StatsBomb'un açık verisinden gerçek olaylar; oracle her olayı Monad'a yazıyor."*
-- Seyirciye ~1 dk ver: borsa tablosunda isimleri ve **Fiyat yarışı**nda çizgilerin oynadığını göster.
 
-## 1:40 · Gol anı
-- Panelde **3 · Sonraki gole sar**. Yönetmen ~8 sn hızlı oynatır, sonra skor tabelasında **AĞIR ÇEKİM** yanar.
-- *"Atak geliyor. Golden 10 saniye önce hisseniz yoksa pay alamazsınız; golü görüp sonra almak işe yaramaz."*
-- Gol: konfeti, kazananlar ve geç kalanlar listesi. *"Temettü 400 ms'lik bloklarda, birkaç milisaniyede dağıtıldı. Bunu ancak Monad hızında yapabilirsiniz."*
+Panelde **Başlat**. "2022 Dünya Kupası finali, canlıymış gibi akıyor. Analist her pası izliyor."
+Analist ilk "10 dakikada gol olur mu?" tahminini açar: fiyatı göster, "%24 diyor, siz ne diyorsunuz?"
+
+## 1:00 · İlk fırsat
+
+**Fırsata atla.** Atak ceza sahasına girer, bant videonun üstüne düşer:
+"Di María ceza sahası önünde. Şutla bitecek mi? 8 saniyeniz var." Salondan bahisler canlı
+işlemler şeridinde akar; geri sayım biter, tahmin zincirde kilitlenir, an gelir, sonuç ekrana
+çarpar. "Kilit, top ayağa gelmeden zincirde. Golü yayında görüp sonradan oynamak mümkün değil."
+
+## 1:50 · Penaltı
+
+Bir kez daha **Fırsata atla** (23' Messi penaltısı). "Messi gole çevirecek mi? AI %78 diyor."
+Sonuçla birlikte sıralama değişir: "Bilenlerin kazancı cüzdanlarına kendiliğinden düştü,
+işlem 0,7 saniye."
 
 ## 2:30 · Kapanış
-- İsterseniz bir gol daha: Mbappé 80' ve 81' art arda iki temettü.
-- *"Her işlem zincirde; kontrat explorer'da açık. Tribün: maçın her anını bir piyasaya çeviriyoruz."*
+
+"Bugün replay ve önceden işlenmiş veri; yarın aynı motor canlı veri akışında çalışır. Monad'ın
+400 ms bloğu olmadan birkaç saniyelik tahmin pazarı kurulamaz." Sıralamayı göster, bitir.
 
 ## Bir şey ters giderse
-- Ekran donarsa: sayfayı yenile; maç sunucuda devam eder.
-- Hız elle: paneldeki hız düğmeleri yönetmenin "hızlı" hızını değiştirir. Yönetmeni kapatmak için **Kapalı**.
-- Faucet biterse: botlar oyunu yine canlı tutar; seyirci izlemeye devam eder.
+
+- Tahmin açılmıyor: panelde oracle'ın durumu için Render loglarına bak; **Yeni tur** her şeyi sıfırlar
+  (açık tahminler iptal, herkese iade).
+- Video kaydı kaydı: büyük ekranda **V** ile devre saniyelerini düzelt. Video hiç yoksa saha yeterli.
+- Telefonlar gecikiyor: herkese açık RPC yoğun; işlemler sunucu vekilinden sıradaki RPC'ye geçer.

@@ -1,112 +1,110 @@
 import { useSyncExternalStore } from "react";
-import { parseEventLogs, type Address, type Hex, type Log } from "viem";
-import { api, monBalance, read, SERVER, type Chainctx, EVENT_KINDS } from "./chain";
+import { parseEventLogs, type Address, type Log } from "viem";
+import { api, monBalance, SERVER, writeTimed, type Chainctx } from "./chain";
 import { liveClock, type Track } from "./pitch";
 
-export const BASE_PRICE = 10n ** 16n; // 0.01 MON
-export const SLOPE = 5n * 10n ** 14n; // 0.0005 MON
-export const FEE_BPS = 300n;
+export const FEE_BPS = 200n;
+
+/** A market as the server shows it (no outcome until it resolves). */
+export type Market = {
+  id: number;
+  chainId: string;
+  kind: "attack" | "corner" | "freekick" | "penalty" | "shootout" | "window";
+  question: string;
+  analysis: string;
+  prior: number;
+  team: "home" | "away";
+  player: number | null;
+  minute: number | null;
+  xg?: number;
+  open: number;
+  lock: number;
+  resolve: number;
+  phase: "open" | "locked" | "resolved" | "void";
+  ms?: number;
+  outcome?: boolean;
+};
+
+export type AiLine = { t: number; clock: number; kind: "detect" | "lock" | "result" | "event" | "info"; text: string; market?: number };
+export type MatchEvent = { minute: number; at: number; kind: string; player: number; playerName: string; team: "home" | "away" };
 
 export type ServerState = {
-  matchId: number;
-  clock: number;
+  round: number;
   status: "pre" | "live" | "paused" | "ended";
-  minute: number;
-  second: number;
+  clock: number;
   speed: number;
+  autoSkip: boolean;
+  skipSeq: number;
   score: { home: number; away: number };
-  feed: FeedItem[];
-  nextEventMinute: number | null;
+  pens: { home: number; away: number };
+  display: number;
+  shootout: boolean;
+  markets: Market[];
+  nextIn: number | null;
+  ai: AiLine[];
+  events: MatchEvent[];
+  bots: boolean;
   network: string;
-  director?: boolean;
-  slowmo?: boolean;
-  cruise?: number;
 };
 
-export type FeedItem = {
-  minute: number;
-  at?: number;
-  kind: string;
-  player: number;
-  team: "home" | "away";
-  playerName: string;
-  txHash?: Hex;
-  ms?: number;
-  sync?: boolean;
-  dividend?: string;
-  snapshotBlock?: number;
-  error?: string;
-};
-
-export type Trade = {
-  key: string;
-  t: number;
-  playerId: number;
-  trader: Address;
-  isBuy: boolean;
-  amount: number;
-  value: bigint;
-  bot: boolean;
-  mine: boolean;
-  block: number;
-};
-
-export type ChainEvent = {
-  key: string;
-  t: number;
-  matchId: number;
-  playerId: number;
-  kind: string;
-  minute: number;
-  dividend: bigint;
-  snapshotBlock: number;
-  eligibleSupply: bigint;
-  txHash: Hex;
-  myShare?: bigint; // what this wallet earned from it
-  myHeldNow?: bigint;
-  earners?: { address: string; share: bigint; bot: boolean; mine: boolean }[];
-};
-
-export type PlayerState = { supply: bigint; price: bigint; openPrice: bigint; history: { t: number; price: bigint }[] };
-
-export type Moment = { feed: FeedItem; chain?: ChainEvent; shownAt: number };
+/** On-chain pool of one market, rebuilt from its logs. */
+export type Pool = { yes: bigint; no: bigint; bettors: Set<string>; state: "open" | "locked" | "resolved" | "void"; outcome?: boolean };
+export type Stake = { yes: bigint; no: bigint };
+export type Bet = { key: string; t: number; id: string; user: Address; yes: boolean; amount: bigint; bot: boolean; mine: boolean };
+export type Standing = { address: string; staked: bigint; returned: bigint; pnl: bigint; wins: number; bets: number; bot: boolean; mine: boolean };
 
 type State = {
-  ready: boolean;
   server?: ServerState;
   connected: boolean;
-  players: Record<number, PlayerState>;
-  balances: Record<number, bigint>;
-  claimable: Record<number, bigint>;
+  pools: Record<string, Pool>;
+  /** stakes[marketId][address] */
+  stakes: Record<string, Record<string, Stake>>;
+  bets: Bet[];
+  claimed: Set<string>;
+  pending: Record<string, { yes: boolean; amount: bigint }>;
   monBalance?: bigint;
-  pool?: bigint;
   block: number;
-  trades: Trade[];
-  chainEvents: ChainEvent[];
-  moment?: Moment;
-  /** Server clock at the moment we received it, so screens can run the match clock smoothly. */
   clockBase: { clock: number; at: number; speed: number; rate?: number; live: boolean };
 };
 
-const HISTORY = 240;
-const TRADES = 600;
+/** Exactly what the contract pays `stake` on the winning side (TribunPredict.payout). */
+export function payoutOf(pool: Pick<Pool, "yes" | "no">, side: boolean, stake: bigint) {
+  const total = pool.yes + pool.no;
+  const win = side ? pool.yes : pool.no;
+  if (stake === 0n || win === 0n) return 0n;
+  return (stake * (total - (total * FEE_BPS) / 10_000n)) / win;
+}
+
+/** What a new bet of `amount` on `side` would pay if it wins (the pool after the bet). */
+export function potential(pool: Pick<Pool, "yes" | "no">, side: boolean, amount: bigint) {
+  const after = { yes: pool.yes + (side ? amount : 0n), no: pool.no + (side ? 0n : amount) };
+  return payoutOf(after, side, amount);
+}
+
+/** Price of "yes" in cents (the pool's implied probability). */
+export function yesCents(pool: Pick<Pool, "yes" | "no"> | undefined, prior: number) {
+  if (!pool || pool.yes + pool.no === 0n) return Math.round(prior * 100);
+  return Math.min(99, Math.max(1, Math.round((Number(pool.yes) / Number(pool.yes + pool.no)) * 100)));
+}
+
+const BETS = 400;
 
 export class Store {
   state: State = {
-    ready: false,
     connected: false,
-    players: {},
-    balances: {},
-    claimable: {},
+    pools: {},
+    stakes: {},
+    bets: [],
+    claimed: new Set(),
+    pending: {},
     block: 0,
-    trades: [],
-    chainEvents: [],
-    clockBase: { clock: 0, at: 0, speed: 30, live: false },
+    clockBase: { clock: 0, at: 0, speed: 1, live: false },
   };
   private listeners = new Set<() => void>();
   private seen = new Set<string>();
   private bots: Set<string>;
-  private me: string;
+  readonly me: string;
+  track: Track | null = null;
 
   constructor(public ctx: Chainctx) {
     this.bots = new Set(ctx.config.bots.map((a) => a.toLowerCase()));
@@ -127,34 +125,16 @@ export class Store {
     return this.bots.has(a.toLowerCase());
   }
 
-  /** Real ball and player positions for this replay, if the server has them. */
-  track: Track | null = null;
-
   async start() {
-    const { ctx } = this;
-    if (ctx.config.hasTrack) {
+    if (this.ctx.config.hasTrack) {
       this.track = await fetch(api("/track"))
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null);
     }
-    const ids = ctx.config.match.players.map((p) => p.id);
-    const players: Record<number, PlayerState> = {};
-    const balances: Record<number, bigint> = {};
-    const claimable: Record<number, bigint> = {};
-    await Promise.all(
-      ids.map(async (id) => {
-        const [, supply] = await read<[boolean, bigint, bigint]>(ctx, "players", [BigInt(id)]);
-        const price = BASE_PRICE + SLOPE * supply;
-        players[id] = { supply, price, openPrice: price, history: [{ t: Date.now(), price }] };
-        balances[id] = await read<bigint>(ctx, "balanceOf", [BigInt(id), ctx.account.address]);
-        claimable[id] = await read<bigint>(ctx, "claimable", [ctx.account.address, BigInt(id)]);
-      }),
-    );
-    this.set({ ready: true, players, balances, claimable });
-    // Only now start taking logs, so the backlog lands on top of the loaded players.
     this.connectWs();
     await this.refreshWallet();
     setInterval(() => void this.refreshWallet(), 5000);
+    setInterval(() => void this.autoClaim(), 2500);
   }
 
   private connectWs() {
@@ -173,13 +153,8 @@ export class Store {
       }
       if (msg.type === "logs") {
         const logs = msg.logs.map((l: any) => ({ ...l, blockNumber: BigInt(l.blockNumber) }));
-        void this.ingest(logs, Number(msg.block)).then(() => this.set({ block: Number(msg.block) }));
-      }
-      if (msg.type === "event" && ["Goal", "RedCard", "OwnGoal"].includes(msg.item.kind)) {
-        this.set({ moment: { feed: msg.item, shownAt: Date.now() } });
-      }
-      if (msg.type === "event-confirmed" && this.state.moment && sameEvent(this.state.moment.feed, msg.item)) {
-        this.set({ moment: { ...this.state.moment, feed: msg.item } });
+        this.ingest(logs, Number(msg.block));
+        this.set({ block: Number(msg.block) });
       }
     };
   }
@@ -190,43 +165,31 @@ export class Store {
     const now = performance.now();
     const old = this.state.clockBase;
     const live = st.status === "live";
-    if (!old.at || !live || !old.live || old.speed !== st.speed) return { clock: st.clock, at: now, speed: st.speed, live };
+    const prev = this.state.server;
+    if (!old.at || !live || !old.live || old.speed !== st.speed || prev?.skipSeq !== st.skipSeq)
+      return { clock: st.clock, at: now, speed: st.speed, live };
     const predicted = liveClock(old, now);
     const err = st.clock - predicted;
     if (Math.abs(err) > 3 * st.speed) return { clock: st.clock, at: now, speed: st.speed, live };
-    // Never step back: run up to 15% faster or slower until the next update closes the gap.
     const rate = Math.min(1.15 * st.speed, Math.max(0.85 * st.speed, st.speed + err / 2));
     return { clock: predicted, at: now, speed: st.speed, rate, live };
   }
 
-  dismissMoment() {
-    this.set({ moment: undefined });
+  /** Current replay time (timeline seconds). */
+  now() {
+    return liveClock(this.state.clockBase, performance.now());
   }
 
   async refreshWallet() {
-    const { ctx } = this;
-    const [mon, pool] = await Promise.all([monBalance(ctx.account.address), read<bigint>(ctx, "prizePool")]);
-    this.set({ monBalance: mon, pool });
+    try {
+      this.set({ monBalance: await monBalance(this.ctx.account.address) });
+    } catch {
+      /* next round */
+    }
   }
 
-  async refreshClaimable(ids: number[]) {
-    const claimable = { ...this.state.claimable };
-    await Promise.all(ids.map(async (id) => (claimable[id] = await read<bigint>(this.ctx, "claimable", [this.ctx.account.address, BigInt(id)]))));
-    this.set({ claimable });
-  }
-
-  private ingestTail: Promise<unknown> = Promise.resolve();
-
-  /** Applies contract logs once each (the poller and our own receipts may both deliver them).
-   *  Calls run one after another so a slow batch can never overwrite a newer one. `head` is the
-   *  chain head the logs came with; it dates older logs (a backlog) by their block. */
+  /** Applies contract logs once each (the poller and our own receipts may both deliver them). */
   ingest(logs: Log[], head?: number) {
-    const run = this.ingestTail.then(() => this.ingestNow(logs, head));
-    this.ingestTail = run.catch(() => undefined);
-    return run;
-  }
-
-  private async ingestNow(logs: Log[], head?: number) {
     const parsed = parseEventLogs({ abi: this.ctx.config.abi, logs }) as any[];
     const fresh = parsed.filter((l) => {
       const k = `${l.transactionHash}:${l.logIndex}`;
@@ -235,131 +198,121 @@ export class Store {
       return true;
     });
     if (!fresh.length) return;
-
-    const players = { ...this.state.players };
-    const balances = { ...this.state.balances };
-    let trades = this.state.trades;
-    let chainEvents = this.state.chainEvents;
+    const pools = { ...this.state.pools };
+    const stakes = { ...this.state.stakes };
+    const claimed = new Set(this.state.claimed);
+    const pending = { ...this.state.pending };
+    let bets = this.state.bets;
     const now = Date.now();
     const at = (block: bigint) => (head ? now - Math.max(0, head - Number(block)) * 400 : now);
-    const touchedClaims = new Set<number>();
-    const touchedBalances = new Set<number>();
-    let moment = this.state.moment;
 
     for (const l of fresh) {
-      const key = `${l.transactionHash}:${l.logIndex}`;
-      if (l.eventName === "Trade") {
-        const id = Number(l.args.playerId);
-        const p = players[id];
-        if (p) {
-          const t = at(l.blockNumber);
-          const history = [...p.history, { t, price: l.args.newPrice as bigint }].sort((x, y) => x.t - y.t).slice(-HISTORY);
-          // A backlog trade older than anything we had becomes the reference price for the % change.
-          const openPrice = t < p.history[0].t ? (l.args.newPrice as bigint) : p.openPrice;
-          // Supply and price only move forward: an older log never overwrites a newer state.
-          const newer = t >= p.history[p.history.length - 1].t;
-          players[id] = {
-            ...p,
-            supply: newer ? l.args.newSupply : p.supply,
-            price: newer ? l.args.newPrice : p.price,
-            openPrice,
-            history,
-          };
-        }
-        const trader = (l.args.trader as string).toLowerCase();
-        const mine = trader === this.me;
-        if (mine) touchedBalances.add(id);
-        trades = [
-          {
-            key,
-            t: at(l.blockNumber),
-            playerId: id,
-            trader: l.args.trader,
-            isBuy: l.args.isBuy,
-            amount: Number(l.args.amount),
-            value: l.args.value,
-            bot: this.bots.has(trader),
-            mine,
-            block: Number(l.blockNumber),
-          },
-          ...trades,
-        ].slice(0, TRADES);
-      } else if (l.eventName === "MatchEvent") {
-        const playerId = Number(l.args.playerId);
-        const ev: ChainEvent = {
-          key,
-          t: at(l.blockNumber),
-          matchId: Number(l.args.matchId),
-          playerId,
-          kind: EVENT_KINDS[Number(l.args.kind)],
-          minute: Number(l.args.minute),
-          dividend: l.args.dividend,
-          snapshotBlock: Number(l.args.snapshotBlock),
-          eligibleSupply: l.args.eligibleSupply,
-          txHash: l.transactionHash,
-        };
-        if (ev.dividend > 0n) {
-          // Everyone we have seen trade this player is a candidate holder; ask the chain what
-          // each held at the snapshot block and split the dividend the same way the contract does.
-          const recent = now - ev.t < 120_000; // older goals: only our own share matters
-          const candidates = [
-            ...new Set([this.me, ...(recent ? trades : []).filter((t) => t.playerId === playerId).map((t) => t.trader.toLowerCase())]),
-          ];
-          const held = await Promise.all(
-            candidates.map((a) => read<bigint>(this.ctx, "balanceAt", [BigInt(playerId), a, ev.snapshotBlock])),
-          );
-          ev.earners = candidates
-            .map((a, i) => ({
-              address: a,
-              share: ev.eligibleSupply > 0n ? (held[i] * ev.dividend) / ev.eligibleSupply : 0n,
-              bot: this.bots.has(a),
-              mine: a === this.me,
-            }))
-            .filter((e) => e.share > 0n)
-            .sort((x, y) => (y.share > x.share ? 1 : y.share < x.share ? -1 : 0));
-          ev.myShare = ev.earners.find((e) => e.mine)?.share ?? 0n;
-          touchedClaims.add(playerId);
-        }
-        ev.myHeldNow = balances[playerId] || 0n;
-        chainEvents = [ev, ...chainEvents].slice(0, 100);
-        if (moment && moment.feed.player === playerId && moment.feed.kind === ev.kind && moment.feed.minute === ev.minute) {
-          moment = { ...moment, chain: ev };
-        }
+      const id = l.args.id !== undefined ? String(l.args.id) : "";
+      const pool = id ? (pools[id] ??= { yes: 0n, no: 0n, bettors: new Set(), state: "open" }) : undefined;
+      if (l.eventName === "MarketOpened" && pool) {
+        pools[id] = { ...pool, yes: pool.yes > l.args.yesPool ? pool.yes : l.args.yesPool, no: pool.no > l.args.noPool ? pool.no : l.args.noPool };
+      } else if (l.eventName === "BetPlaced" && pool) {
+        const user = (l.args.user as string).toLowerCase();
+        const bettors = new Set(pool.bettors).add(user);
+        // Pools only grow: an older log never shrinks what a newer one said.
+        pools[id] = { ...pool, bettors, yes: pool.yes > l.args.yesPool ? pool.yes : l.args.yesPool, no: pool.no > l.args.noPool ? pool.no : l.args.noPool };
+        const m = { ...(stakes[id] || {}) };
+        const s = m[user] || { yes: 0n, no: 0n };
+        m[user] = l.args.yes ? { ...s, yes: s.yes + l.args.amount } : { ...s, no: s.no + l.args.amount };
+        stakes[id] = m;
+        const mine = user === this.me;
+        if (mine) delete pending[id];
+        bets = [
+          { key: `${l.transactionHash}:${l.logIndex}`, t: at(l.blockNumber), id, user: l.args.user, yes: l.args.yes, amount: l.args.amount, bot: this.bots.has(user), mine },
+          ...bets,
+        ].slice(0, BETS);
+      } else if (l.eventName === "MarketLocked" && pool) {
+        if (pool.state === "open") pools[id] = { ...pool, state: "locked" };
+      } else if (l.eventName === "MarketResolved" && pool) {
+        pools[id] = { ...pool, state: "resolved", outcome: l.args.outcome, yes: l.args.yesPool, no: l.args.noPool };
+      } else if (l.eventName === "MarketVoided" && pool) {
+        pools[id] = { ...pool, state: "void" };
       } else if (l.eventName === "Claimed" && (l.args.user as string).toLowerCase() === this.me) {
-        touchedClaims.add(Number(l.args.playerId));
+        // Which markets were paid is not in the log: refresh what we still think is owed.
+        for (const k of Object.keys(this.owedNow(pools, stakes, claimed))) claimed.add(k);
       }
     }
-    this.set({ players, balances, trades, chainEvents, moment });
-    if (touchedClaims.size) void this.refreshClaimable([...touchedClaims]);
-    if (touchedBalances.size) await this.refreshBalances([...touchedBalances]);
+    this.set({ pools, stakes, bets, claimed, pending });
   }
 
-  /** Balances are re-read rather than added up from logs, so a log seen twice or a log from
-   *  before the page loaded can never double-count. */
-  async refreshBalances(ids: number[]) {
-    const vals = await Promise.all(ids.map((id) => read<bigint>(this.ctx, "balanceOf", [BigInt(id), this.ctx.account.address])));
-    const balances = { ...this.state.balances };
-    ids.forEach((id, i) => (balances[id] = vals[i]));
-    this.set({ balances });
+  /** Markets that owe `address` money right now (resolved wins and voids), by id. */
+  private owedNow(pools = this.state.pools, stakes = this.state.stakes, claimed = this.state.claimed, address = this.me) {
+    const out: Record<string, bigint> = {};
+    for (const [id, pool] of Object.entries(pools)) {
+      if (claimed.has(id) && address === this.me) continue;
+      const s = stakes[id]?.[address];
+      if (!s) continue;
+      const v = pool.state === "void" ? s.yes + s.no : pool.state === "resolved" ? payoutOf(pool, pool.outcome!, pool.outcome ? s.yes : s.no) : 0n;
+      if (v > 0n) out[id] = v;
+    }
+    return out;
   }
-}
 
-function sameEvent(a: FeedItem, b: FeedItem) {
-  return a.player === b.player && a.kind === b.kind && a.minute === b.minute;
+  owed() {
+    return this.owedNow();
+  }
+
+  private claiming = false;
+  /** Winnings land in the wallet on their own: one claim for everything owed. */
+  private async autoClaim() {
+    if (this.claiming) return;
+    const ids = Object.keys(this.owedNow());
+    if (!ids.length || (this.state.monBalance ?? 0n) === 0n) return;
+    this.claiming = true;
+    try {
+      const r = await writeTimed(this.ctx, "claim", [ids.map(BigInt)]);
+      this.ingest(r.receipt.logs as Log[]);
+      const claimed = new Set(this.state.claimed);
+      ids.forEach((id) => claimed.add(id));
+      this.set({ claimed });
+      void this.refreshWallet();
+    } catch {
+      /* retry on the next round */
+    } finally {
+      this.claiming = false;
+    }
+  }
+
+  async bet(m: Market, yes: boolean, amount: bigint) {
+    this.set({ pending: { ...this.state.pending, [m.chainId]: { yes, amount } } });
+    try {
+      const r = await writeTimed(this.ctx, "bet", [BigInt(m.chainId), yes], amount);
+      this.ingest(r.receipt.logs as Log[]);
+      void this.refreshWallet();
+      return r;
+    } finally {
+      const pending = { ...this.state.pending };
+      delete pending[m.chainId];
+      this.set({ pending });
+    }
+  }
+
+  /** Everyone's result so far, from the logs: what they put in and what came back. */
+  standings(): Standing[] {
+    const by = new Map<string, Standing>();
+    for (const [id, users] of Object.entries(this.state.stakes)) {
+      const pool = this.state.pools[id];
+      if (!pool || (pool.state !== "resolved" && pool.state !== "void")) continue;
+      for (const [a, s] of Object.entries(users)) {
+        const row = by.get(a) || { address: a, staked: 0n, returned: 0n, pnl: 0n, wins: 0, bets: 0, bot: this.bots.has(a), mine: a === this.me };
+        const back = pool.state === "void" ? s.yes + s.no : payoutOf(pool, pool.outcome!, pool.outcome ? s.yes : s.no);
+        row.staked += s.yes + s.no;
+        row.returned += back;
+        row.pnl = row.returned - row.staked;
+        row.bets++;
+        if (pool.state === "resolved" && back > s.yes + s.no) row.wins++;
+        by.set(a, row);
+      }
+    }
+    return [...by.values()].sort((x, y) => (y.pnl > x.pnl ? 1 : y.pnl < x.pnl ? -1 : 0));
+  }
 }
 
 export function useStore<T>(store: Store, select: (s: State) => T): T {
   return select(useSyncExternalStore(store.subscribe, store.getSnapshot));
-}
-
-export function buyTotal(supply: bigint, n: bigint) {
-  const cost = n * BASE_PRICE + SLOPE * (n * supply + (n * (n - 1n)) / 2n);
-  return cost + (cost * FEE_BPS) / 10000n;
-}
-
-export function sellPayout(supply: bigint, n: bigint) {
-  if (n > supply) return 0n;
-  const from = supply - n;
-  const refund = n * BASE_PRICE + SLOPE * (n * from + (n * (n - 1n)) / 2n);
-  return refund - (refund * FEE_BPS) / 10000n;
 }

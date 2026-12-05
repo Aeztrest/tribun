@@ -13,6 +13,22 @@ export type SentTx = { receipt: TransactionReceipt; ms: number; sync: boolean };
 const RESERVE_GAP_MS = 1400;
 const lanes = new Map<string, { tail: Promise<unknown>; lastAt: number }>();
 
+// Accounts holding 10 MON or more are not limited by the reserve rule: no spacing needed.
+// The oracle is funded above that so it can open, lock and resolve markets back to back.
+const RICH = 10n * 10n ** 18n;
+const richCache = new Map<string, { rich: boolean; at: number }>();
+async function isRich(address: string) {
+  const c = richCache.get(address);
+  if (c && Date.now() - c.at < 30_000) return c.rich;
+  try {
+    const rich = (await publicClient.getBalance({ address: address as Address })) >= RICH;
+    richCache.set(address, { rich, at: Date.now() });
+    return rich;
+  } catch {
+    return false;
+  }
+}
+
 export function write(
   wallet: WalletClient,
   params: { address: Address; abi: Abi; functionName: string; args?: readonly unknown[]; value?: bigint },
@@ -21,7 +37,7 @@ export function write(
   const lane = lanes.get(key) || { tail: Promise.resolve(), lastAt: 0 };
   lanes.set(key, lane);
   const run = lane.tail.then(async () => {
-    const wait = lane.lastAt + RESERVE_GAP_MS - Date.now();
+    const wait = (await isRich(key)) ? 0 : lane.lastAt + RESERVE_GAP_MS - Date.now();
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     try {
       return await writeNow(wallet, params);

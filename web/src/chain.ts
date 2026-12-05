@@ -46,9 +46,14 @@ export type AppConfig = {
   abi: Abi;
   bots: Address[];
   oracle: Address;
-  snapshotDelay: number;
   adminLocked?: boolean;
   hasTrack?: boolean;
+  /** Optional match video from the server env (never committed). */
+  video: { url: string; kind: "file" | "youtube"; sync: Record<number, number> } | null;
+  shootoutStart: number;
+  duration: number;
+  totalMarkets: number;
+  credit: string;
 };
 
 export const EVENT_KINDS = ["Goal", "Assist", "Save", "CleanSheet", "YellowCard", "RedCard", "OwnGoal"] as const;
@@ -222,8 +227,8 @@ export const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 export function errorText(e: any): string {
   const s = String(e?.shortMessage || e?.message || e);
   if (/insufficient funds/i.test(s)) return "Bakiye yetersiz. Cüzdanı doldur.";
-  if (/SlippageExceeded/.test(s)) return "Fiyat bu sırada değişti, tekrar dene.";
-  if (/InsufficientShares/.test(s)) return "Bu kadar hissen yok.";
+  if (/Closed|0x1cdde67b/.test(s)) return "Geç kaldın: tahmin kilitlendi.";
+  if (/BadAmount|0x749b5939/.test(s)) return "Bir tahmine en fazla 1 MON.";
   if (/geri alındı/.test(s)) return "İşlem geri alındı; bir saniye bekleyip tekrar dene.";
   return s.length > 120 ? s.slice(0, 120) + "…" : s;
 }

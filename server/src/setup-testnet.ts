@@ -22,8 +22,8 @@ if (!fs.existsSync(envFile)) {
       `BOT_MNEMONIC=${generateMnemonic(english)}`,
       "BOTS=10",
       "BOT_FUND=0.3",
-      "FAUCET_AMOUNT=0.5",
-      "POOL_SEED=2",
+      "FAUCET_AMOUNT=0.2",
+      "HOUSE_FUND=3",
       "",
     ].join("\n"),
     { mode: 0o600 },
@@ -49,5 +49,6 @@ for (const [name, a] of [["deployer", deployer], ["oracle", oracle], ["bot #0", 
   console.log(`${name.padEnd(9)} ${a.address}  ${bal} MON`);
 }
 console.log(`
-Fund the deployer from https://testnet.monad.xyz (it pays for the deploy, the pool seed,
-the bots and the in-app faucet), then send ~1 MON to the oracle for postEvent gas.`);
+Fund the deployer from https://testnet.monad.xyz (it pays for the deploy, the house that seeds
+every market, the bots and the in-app faucet). Send the oracle 10 MON or more: under 10 MON,
+Monad's reserve rule spaces its open/lock/resolve transactions 1.4 s apart.`);

@@ -118,7 +118,7 @@ export function Scorebug({ match, server, store, size = "md" }: { match: MatchDa
   const t = useMatchTime(store, 250);
   const clock = displayClock(t, match);
   const st = (server?.status || "pre") as keyof typeof STATUS;
-  const clockText = st === "pre" ? STATUS.pre : `${String(Math.floor(clock / 60)).padStart(2, "0")}:${String(Math.floor(clock % 60)).padStart(2, "0")}`;
+  const clockText = st === "pre" ? STATUS.pre : server?.shootout && st !== "ended" ? `Penaltılar ${server.pens.home}–${server.pens.away}` : `${String(Math.floor(clock / 60)).padStart(2, "0")}:${String(Math.floor(clock % 60)).padStart(2, "0")}`;
   if (size === "sm") {
     // One line: ▮ARG 2 – 0 FRA▮   ● 35:32
     return (
@@ -135,7 +135,6 @@ export function Scorebug({ match, server, store, size = "md" }: { match: MatchDa
           <span className="h-4 w-1 rounded-full" style={{ background: match.away.color }} />
         </div>
         <div className={cx("flex items-center gap-1.5 text-xs font-semibold tabular-nums", st === "live" ? "text-rose-300" : "text-ink-2")}>
-          {server?.slowmo && st === "live" && <span className="rounded bg-gold/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-gold">Ağır çekim</span>}
           {st === "live" && <LiveDot />}
           {st === "ended" && match.result ? <span className="text-gold">{match.result}</span> : clockText}
           {st === "paused" && <span>· {STATUS[st]}</span>}
@@ -165,11 +164,13 @@ export function Scorebug({ match, server, store, size = "md" }: { match: MatchDa
           </div>
           <div className={cx("mt-1 flex items-center gap-1.5 font-semibold tabular-nums", lg ? "text-sm" : "text-[11px]", st === "live" ? "text-rose-300" : "text-ink-2")}>
             {st === "live" && <LiveDot />}
-            {st === "pre" ? STATUS.pre : `${String(Math.floor(clock / 60)).padStart(2, "0")}:${String(Math.floor(clock % 60)).padStart(2, "0")}`}
+            {st === "pre" ? STATUS.pre : server?.shootout ? "120:00" : `${String(Math.floor(clock / 60)).padStart(2, "0")}:${String(Math.floor(clock % 60)).padStart(2, "0")}`}
             {st !== "live" && st !== "pre" && <span className="text-ink-2">· {STATUS[st]}</span>}
           </div>
-          {server?.slowmo && st === "live" && (
-            <div className="mt-1 animate-pulse rounded bg-gold/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.18em] text-gold">Ağır çekim · atak</div>
+          {server?.shootout && (
+            <div className="mt-1 rounded bg-gold/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.18em] text-gold">
+              Penaltılar {server.pens.home}–{server.pens.away}
+            </div>
           )}
         </div>
         {team("away")}
@@ -187,7 +188,7 @@ const KIND_LABEL: Record<string, string> = { Goal: "GOL", Save: "Kurtarış", Ye
 
 export function Pitch({ store, height }: { store: Store; height?: number }) {
   const match = store.ctx.config.match;
-  const feed = useStore(store, (s) => s.server?.feed);
+  const feed = useStore(store, (s) => s.server?.events);
   const tr = store.track;
   type Frame = { t: number; ball: { x: number; y: number; holder: number }; men: ReturnType<typeof playersAt> };
   const [frame, setFrame] = useState<Frame | null>(null);

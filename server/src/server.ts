@@ -1,222 +1,205 @@
 import * as http from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
-import { formatEther, parseEther, parseEventLogs, isAddress, type Address, type Hex } from "viem";
+import { formatEther, parseEther, isAddress, type Address } from "viem";
 import {
   abi,
   chain,
   deployerAccount,
   deployment,
-  EVENT_KINDS,
+  displayClock,
+  markets as marketsFile,
   match,
+  MATCH_END,
   NETWORK,
   oracleAccount,
   PORT,
   publicClient,
   READ_RPCS,
+  SHOOTOUT_START,
+  track,
+  video,
   walletFor,
   WRITE_RPCS,
-  type MatchEventSpec,
-  displayClock,
-  eventAt,
-  MATCH,
-  MATCH_END,
-  track,
+  type MarketSpec,
 } from "./config.js";
 import { send, waitBlocksAfter, write } from "./tx.js";
 import { Bots } from "./bots.js";
 import { batchRead, bigJson, ChainFeed, parseCalls, type WireLog } from "./feed.js";
 
-// ---- Replay state ---------------------------------------------------------------------
-
-type FeedItem = MatchEventSpec & {
-  team: "home" | "away";
-  playerName: string;
-  txHash?: Hex;
-  ms?: number;
-  sync?: boolean;
-  dividend?: string; // MON
-  snapshotBlock?: number;
-  error?: string;
-};
-
-type Status = "pre" | "live" | "paused" | "ended";
+// Tribün Live server: plays a past match as if it were live and runs the prediction markets the
+// "AI analyst" opens at each dangerous moment. The replay clock drives everything: when it
+// reaches a market's open time the oracle opens it on chain, at its lock time betting closes,
+// and at its resolve time the oracle settles it with what really happened.
 
 const oracle = walletFor(oracleAccount);
 const deployer = walletFor(deployerAccount);
-const market = deployment.address;
+const contract = deployment.address;
 const playersById = new Map(match.players.map((p) => [p.id, p]));
 
-const state = {
-  matchId: deployment.matchId,
-  status: "pre" as Status,
-  clock: 0, // game seconds
-  speed: Number(process.env.SPEED || 30), // game seconds per real second
-  score: { home: 0, away: 0 },
-  feed: [] as FeedItem[],
-  nextIndex: 0,
-  busy: false,
-  // Director: cruise at `cruise`, drop to SLOW just before each goal and hold it for the celebration.
-  director: false,
-  cruise: Number(process.env.SPEED || 30),
-  slowmo: false,
-  lastGoalAt: -1e9,
+type Phase = "pending" | "open" | "locked" | "resolved" | "void" | "skipped";
+type Live = {
+  spec: MarketSpec;
+  chainId: bigint;
+  phase: Phase;
+  busy: boolean;
+  openedAt?: number; // real ms
+  lockAt?: number; // real ms when betting closes (estimate of the on-chain lock time)
+  ms?: number; // oracle confirmation time for the open
 };
-const SLOW = 2; // game seconds per real second during the build-up to a goal
-const SLOW_BEFORE = 20; // game seconds before a goal (~10 s on screen)
-const SLOW_AFTER = 12; // game seconds after it (~6 s on screen)
+type AiLine = { t: number; clock: number; kind: "detect" | "lock" | "result" | "event" | "info"; text: string; market?: number };
 
-/** Speed the director wants right now. */
-function direct() {
-  if (!state.director) return;
-  const next = match.events.slice(state.nextIndex).find((e) => e.kind === "Goal");
-  const near = next !== undefined && eventAt(next) - state.clock <= SLOW_BEFORE;
-  const after = state.clock - state.lastGoalAt < SLOW_AFTER;
-  const slow = near || after;
-  if (slow !== state.slowmo || state.speed !== (slow ? SLOW : state.cruise)) {
-    state.slowmo = slow;
-    state.speed = slow ? SLOW : state.cruise;
-    broadcast();
-  }
+const state = {
+  round: 0,
+  status: "pre" as "pre" | "live" | "paused" | "ended",
+  clock: 0,
+  speed: Number(process.env.SPEED || 1),
+  autoSkip: true,
+  skipSeq: 0, // bumps on every jump so screens can seek their video
+  score: { home: 0, away: 0 },
+  pens: { home: 0, away: 0 },
+};
+let live: Live[] = [];
+let ai: AiLine[] = [];
+let eventIndex = 0;
+const recentEvents: { minute: number; at: number; kind: string; player: number; playerName: string; team: string }[] = [];
+
+const bots = new Bots(Number(process.env.BOTS ?? (NETWORK === "localhost" ? 12 : 0)));
+
+const say = (kind: AiLine["kind"], text: string, market?: number) => {
+  ai = [{ t: Date.now(), clock: state.clock, kind, text, market }, ...ai].slice(0, 60);
+};
+
+function newRound() {
+  // Markets of the previous round that are still running are voided: everyone gets refunded.
+  for (const m of live) if (m.phase === "open" || m.phase === "locked") void voidMarket(m);
+  state.round = Math.floor(Date.now() / 1000) % 2 ** 31;
+  Object.assign(state, { status: "pre", clock: 0, score: { home: 0, away: 0 }, pens: { home: 0, away: 0 } });
+  state.skipSeq++;
+  live = marketsFile.markets.map((spec) => ({ spec, chainId: (BigInt(state.round) << 32n) | BigInt(spec.id), phase: "pending" as Phase, busy: false }));
+  ai = [];
+  eventIndex = 0;
+  recentEvents.length = 0;
+  say("info", "Analist hazır: maçı izliyor, fırsat arıyor.");
 }
 
-const bots = new Bots(Number(process.env.BOTS ?? (NETWORK === "localhost" ? 20 : 0)), () => state.status === "live");
+// ---- Oracle actions ----------------------------------------------------------------------
 
-async function chainStatus(id: number): Promise<number> {
-  return Number(await publicClient.readContract({ address: market, abi, functionName: "matchStatus", args: [BigInt(id)] }));
-}
-
-async function locateCurrentMatch() {
-  let id = deployment.matchId;
-  while ((await chainStatus(id + 1)) !== 0) id++;
-  state.matchId = id;
-  const s = await chainStatus(id);
-  state.status = s === 1 ? "pre" : s === 2 ? "paused" : "ended";
-}
-
-/** Registers any player of this replay the contract does not know yet (owner only). */
-async function ensurePlayers() {
-  const known = (await batchRead(match.players.map((p) => ({ functionName: "players", args: [BigInt(p.id)] })))) as [boolean, bigint, bigint][];
-  const missing = match.players.filter((_, i) => !known[i][0]);
-  if (!missing.length) return;
-  const teamName = (p: (typeof match.players)[number]) => match[p.team].name;
-  await write(deployer, {
-    address: market,
-    abi,
-    functionName: "registerPlayers",
-    args: [missing.map((p) => BigInt(p.id)), missing.map((p) => p.name), missing.map(teamName), missing.map((p) => p.pos)],
-  });
-  console.log(`registered ${missing.length} players for ${MATCH}`);
-}
-
-/** The current on-chain match must list this replay's players; otherwise open a new one. */
-async function ensureMatchHasPlayers() {
-  const ok = await publicClient.readContract({ address: market, abi, functionName: "inMatch", args: [BigInt(state.matchId), BigInt(match.players[0].id)] });
-  if (!ok) {
-    await newMatch();
-    console.log(`opened match ${state.matchId} for ${MATCH}`);
-  }
-}
-
-async function newMatch() {
-  let id = state.matchId + 1;
-  while ((await chainStatus(id)) !== 0) id++;
-  await write(deployer, {
-    address: market,
-    abi,
-    functionName: "createMatch",
-    args: [BigInt(id), match.players.map((p) => BigInt(p.id))],
-  });
-  Object.assign(state, { matchId: id, status: "pre", clock: 0, score: { home: 0, away: 0 }, feed: [], nextIndex: 0, lastGoalAt: -1e9, slowmo: false });
-  broadcast();
-}
-
-async function start() {
-  if (state.status === "ended") await newMatch();
-  if ((await chainStatus(state.matchId)) === 1) {
-    await write(oracle, { address: market, abi, functionName: "setMatchStatus", args: [BigInt(state.matchId), 2] });
-  }
-  state.status = "live";
-  broadcast();
-}
-
-async function postNext() {
-  const spec = match.events[state.nextIndex];
-  const player = playersById.get(spec.player)!;
-  const item: FeedItem = { ...spec, team: player.team, playerName: player.name };
-  state.nextIndex++;
-  if (spec.kind === "Goal") {
-    state.score[player.team]++;
-    state.lastGoalAt = eventAt(spec);
-  }
-  if (spec.kind === "OwnGoal") state.score[player.team === "home" ? "away" : "home"]++;
-  state.feed.unshift(item);
-  broadcast({ type: "event", item });
-
+async function openMarket(m: Live) {
+  m.busy = true;
+  const windowS = Math.max(2, Math.floor((m.spec.lock - state.clock) / state.speed));
+  say("detect", m.spec.analysis, m.spec.id);
   try {
-    const sent = await write(oracle, {
-      address: market,
-      abi,
-      functionName: "postEvent",
-      args: [BigInt(state.matchId), BigInt(spec.player), EVENT_KINDS.indexOf(spec.kind), spec.minute],
-    });
-    const [log] = parseEventLogs({ abi, logs: sent.receipt.logs, eventName: "MatchEvent" }) as any[];
-    Object.assign(item, {
-      txHash: sent.receipt.transactionHash,
-      ms: sent.ms,
-      sync: sent.sync,
-      dividend: log ? formatEther(log.args.dividend) : "0",
-      snapshotBlock: log ? Number(log.args.snapshotBlock) : undefined,
-    });
-    console.log(`${spec.minute}' ${spec.kind.padEnd(10)} ${player.name.padEnd(14)} dividend ${item.dividend} MON  ${sent.ms} ms`);
+    const r = await write(oracle, { address: contract, abi, functionName: "open", args: [m.chainId, BigInt(windowS), Math.round(m.spec.prior * 10_000)] });
+    m.phase = "open";
+    m.openedAt = Date.now();
+    m.lockAt = Date.now() + windowS * 1000;
+    m.ms = r.ms;
+    bots.onOpen(m.chainId, m.spec.prior, windowS * 1000);
   } catch (e: any) {
-    item.error = e?.shortMessage || String(e);
-    console.error(`postEvent failed: ${item.error}`);
+    m.phase = "skipped";
+    console.error(`open ${m.spec.id} failed: ${e?.shortMessage || e}`);
+  } finally {
+    m.busy = false;
   }
-  broadcast({ type: "event-confirmed", item });
-  bots.react(spec);
 }
 
-async function tick(dtSeconds: number) {
+async function lockMarket(m: Live) {
+  m.busy = true;
+  try {
+    await write(oracle, { address: contract, abi, functionName: "lock", args: [m.chainId] });
+  } catch (e: any) {
+    // Already past its on-chain lock time is fine: bets are refused either way.
+    if (process.env.DEBUG) console.warn(`lock ${m.spec.id}: ${e?.shortMessage || e}`);
+  } finally {
+    m.phase = "locked";
+    m.busy = false;
+    say("lock", `Kilitlendi: ${m.spec.question}`, m.spec.id);
+  }
+}
+
+async function resolveMarket(m: Live) {
+  m.busy = true;
+  try {
+    await write(oracle, { address: contract, abi, functionName: "resolve", args: [m.chainId, m.spec.outcome] });
+    m.phase = "resolved";
+    if (m.spec.kind === "shootout" && m.spec.outcome) state.pens[m.spec.team]++;
+    say("result", `${m.spec.outcome ? "EVET" : "HAYIR"} · ${m.spec.question}`, m.spec.id);
+  } catch (e: any) {
+    console.error(`resolve ${m.spec.id} failed: ${e?.shortMessage || e}`);
+    m.phase = "void";
+  } finally {
+    m.busy = false;
+  }
+}
+
+async function voidMarket(m: Live) {
+  try {
+    await write(oracle, { address: contract, abi, functionName: "voidMarket", args: [m.chainId] });
+  } catch {
+    /* already settled */
+  }
+  m.phase = "void";
+}
+
+// ---- Replay clock ------------------------------------------------------------------------
+
+/** Forward only: markets already opened on chain cannot be replayed (start a new round instead). */
+function jumpTo(t: number) {
+  state.clock = Math.max(state.clock, Math.min(MATCH_END, t));
+  state.skipSeq++;
+}
+
+/** Next market that will open, for the auto-skip and the admin "next" button. */
+const nextPending = () => live.find((m) => m.phase === "pending" && m.spec.lock - state.clock >= 3);
+const running = () =>
+  live.some((m) => m.busy || m.phase === "open" || (m.phase === "locked" && m.spec.resolve - state.clock < 30));
+/** Anything still waiting for its result (long "next 10 minutes" markets included). */
+const unsettled = () => live.some((m) => m.busy || m.phase === "open" || m.phase === "locked");
+
+function tick(dt: number) {
   if (state.status !== "live") return;
-  direct();
-  state.clock += dtSeconds * state.speed;
-  if (!state.busy && state.nextIndex < match.events.length && eventAt(match.events[state.nextIndex]) <= state.clock) {
-    state.busy = true;
-    try {
-      while (state.nextIndex < match.events.length && eventAt(match.events[state.nextIndex]) <= state.clock) {
-        await postNext();
-      }
-    } finally {
-      state.busy = false;
+  state.clock += dt * state.speed;
+
+  // Live feel without dead air: when nothing is running and the next moment is far, jump to it.
+  if (state.autoSkip && !running()) {
+    const next = nextPending();
+    if (next && next.spec.open - state.clock > 25) jumpTo(next.spec.open - 6);
+  }
+
+  for (const m of live) {
+    if (m.busy) continue;
+    if (m.phase === "pending" && m.spec.open <= state.clock) {
+      if (m.spec.lock - state.clock < 3) m.phase = "skipped";
+      else void openMarket(m);
+    } else if (m.phase === "open" && m.spec.lock <= state.clock) void lockMarket(m);
+    else if ((m.phase === "open" || m.phase === "locked") && m.spec.resolve <= state.clock && m.spec.lock <= state.clock) void resolveMarket(m);
+  }
+
+  while (eventIndex < match.events.length && match.events[eventIndex].at <= state.clock) {
+    const e = match.events[eventIndex++];
+    const p = playersById.get(e.player);
+    if (e.kind === "Goal" && p) state.score[p.team]++;
+    if (e.kind === "OwnGoal" && p) state.score[p.team === "home" ? "away" : "home"]++;
+    if (p && ["Goal", "YellowCard", "RedCard"].includes(e.kind)) {
+      recentEvents.unshift({ minute: e.minute, at: e.at, kind: e.kind, player: p.id, playerName: p.name, team: p.team });
+      recentEvents.splice(12);
+      if (e.kind === "Goal") say("event", `GOL! ${p.name} (${e.minute}')`);
     }
   }
-  if (!state.busy && state.nextIndex >= match.events.length && state.clock >= MATCH_END) {
+
+  if (state.clock >= MATCH_END && !unsettled() && !live.some((m) => m.phase === "pending" && m.spec.open <= MATCH_END && m.spec.lock > state.clock)) {
     state.status = "ended";
     state.clock = MATCH_END;
-    broadcast();
-    try {
-      await write(oracle, { address: market, abi, functionName: "setMatchStatus", args: [BigInt(state.matchId), 3] });
-    } catch (e: any) {
-      console.error(`end match failed: ${e?.shortMessage || e}`);
-    }
+    say("info", match.result ? `Maç bitti: ${match.result}` : "Maç bitti.");
   }
 }
 
-function skipToNextGoal(leadRealSeconds = 20) {
-  const next = match.events.slice(state.nextIndex).find((e) => e.kind === "Goal");
-  if (!next) return;
-  // With the director on: a few seconds of cruising, then the slow build-up.
-  const lead = state.director ? SLOW_BEFORE + 8 * state.cruise : leadRealSeconds * state.speed;
-  state.clock = Math.max(state.clock, eventAt(next) - lead);
-}
-
-// ---- Faucet for the browser wallets ---------------------------------------------------
+// ---- Faucet ------------------------------------------------------------------------------
 
 const funded = new Set<string>();
-const FAUCET_AMOUNT = parseEther(process.env.FAUCET_AMOUNT || (NETWORK === "localhost" ? "20" : "0.5"));
-let faucetQueue: Promise<unknown> = Promise.resolve();
-
+const FAUCET_AMOUNT = parseEther(process.env.FAUCET_AMOUNT || (NETWORK === "localhost" ? "1" : "0.2"));
 const FAUCET_MAX = Number(process.env.FAUCET_MAX || (NETWORK === "localhost" ? 1000 : 60));
+let faucetQueue: Promise<unknown> = Promise.resolve();
 
 async function fund(address: Address) {
   const k = address.toLowerCase();
@@ -235,10 +218,8 @@ async function fund(address: Address) {
   }
 }
 
-// ---- HTTP + WebSocket -----------------------------------------------------------------
+// ---- RPC proxy for browser transactions --------------------------------------------------
 
-// Browser transactions go through this proxy: it uses the primary free RPC and moves on to the
-// next one on 429, so phones in a crowded room are not each rate-limited on their own.
 const RPC_METHODS = new Set([
   "eth_chainId",
   "eth_blockNumber",
@@ -263,16 +244,10 @@ async function proxyRpc(body: any): Promise<unknown> {
   const sending = calls.some((c) => String(c.method).startsWith("eth_sendRaw"));
   const upstreams = sending ? WRITE_RPCS : READ_RPCS;
   let last: unknown;
-  for (let i = 0; i < upstreams.length; i++) {
+  for (const url of upstreams) {
     // Primary first, next only on 429/5xx: hopping between RPCs could return a stale nonce.
-    const url = upstreams[i];
     try {
-      const r = await fetch(url, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(15_000),
-      });
+      const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(15_000) });
       if (r.status === 429 || r.status >= 500) {
         last = { status: r.status };
         continue;
@@ -285,34 +260,61 @@ async function proxyRpc(body: any): Promise<unknown> {
   return { jsonrpc: "2.0", id: calls[0]?.id ?? null, error: { code: -32005, message: `all RPCs busy (${String((last as any)?.status ?? last)})` } };
 }
 
+// ---- HTTP + WebSocket --------------------------------------------------------------------
+
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN || "";
+const READABLE = new Set(["markets", "payout", "yesStake", "noStake", "claimed", "house", "seed", "maxBet"]);
 
-const READABLE = new Set(["players", "balanceOf", "balanceAt", "claimable", "prizePool", "buyQuote", "sellQuote", "spotPrice"]);
-
+const sockets = new Set<WebSocket>();
 const feed = new ChainFeed((logs: WireLog[], block: bigint) => {
   const msg = JSON.stringify({ type: "logs", logs, block: String(block) });
   for (const ws of sockets) if (ws.readyState === WebSocket.OPEN) ws.send(msg);
 });
 
-function snapshot() {
-  const { busy, nextIndex, ...rest } = state;
+/** What browsers may know about a market: never the outcome before it resolves. */
+function publicMarket(m: Live) {
+  const s = m.spec;
   return {
-    ...rest,
-    minute: Math.floor(displayClock(state.clock) / 60),
-    second: Math.floor(displayClock(state.clock) % 60),
-    nextEventMinute: match.events[nextIndex]?.minute ?? null,
+    id: s.id,
+    chainId: m.chainId.toString(),
+    kind: s.kind,
+    question: s.question,
+    analysis: s.analysis,
+    prior: s.prior,
+    team: s.team,
+    player: s.player,
+    minute: s.minute,
+    xg: s.xg,
+    open: s.open,
+    lock: s.lock,
+    resolve: s.resolve,
+    phase: m.phase,
+    openedAt: m.openedAt,
+    lockAt: m.lockAt,
+    ms: m.ms,
+    outcome: m.phase === "resolved" ? s.outcome : undefined,
+  };
+}
+
+function snapshot() {
+  const shown = live.filter((m) => m.phase !== "pending" && m.phase !== "skipped");
+  const next = nextPending();
+  return {
+    ...state,
+    display: displayClock(Math.min(state.clock, SHOOTOUT_START)),
+    shootout: state.clock >= SHOOTOUT_START,
+    markets: shown.slice(-40).map(publicMarket),
+    nextIn: next ? Math.max(0, next.spec.open - state.clock) : null,
+    ai: ai.slice(0, 30),
+    events: recentEvents,
+    bots: bots.isEnabled(),
     network: NETWORK,
   };
 }
 
-const sockets = new Set<WebSocket>();
-function broadcast(extra?: object) {
+function broadcast() {
   const msg = JSON.stringify({ type: "state", state: snapshot() });
   for (const ws of sockets) if (ws.readyState === WebSocket.OPEN) ws.send(msg);
-  if (extra) {
-    const m2 = JSON.stringify(extra);
-    for (const ws of sockets) if (ws.readyState === WebSocket.OPEN) ws.send(m2);
-  }
 }
 
 function publicConfig() {
@@ -322,14 +324,19 @@ function publicConfig() {
     chainName: chain.name,
     rpcUrl: NETWORK === "localhost" ? "http://127.0.0.1:8545" : process.env.PUBLIC_RPC_URL || "https://testnet-rpc.monad.xyz",
     explorer: NETWORK === "localhost" ? null : "https://testnet.monadscan.com",
-    address: market,
+    address: contract,
     startBlock: deployment.startBlock,
-    match,
+    // Upcoming goals stay on the server: they would give away the markets.
+    match: { ...match, events: [], duration: MATCH_END },
     abi,
     bots: bots.addresses(),
     oracle: oracleAccount.address,
-    snapshotDelay: 25,
     hasTrack: Boolean(track),
+    video,
+    shootoutStart: SHOOTOUT_START,
+    duration: MATCH_END,
+    totalMarkets: marketsFile.markets.length,
+    credit: marketsFile.credit,
     adminLocked: Boolean(ADMIN_TOKEN),
   };
 }
@@ -338,6 +345,28 @@ async function readBody(req: http.IncomingMessage): Promise<any> {
   let raw = "";
   for await (const chunk of req) raw += chunk;
   return raw ? JSON.parse(raw) : {};
+}
+
+async function control(action: string, value: unknown) {
+  if (action === "start") {
+    if (state.status === "ended") newRound();
+    state.status = "live";
+    say("info", "Maç başladı. Analist canlı.");
+  } else if (action === "pause" && state.status === "live") state.status = "paused";
+  else if (action === "resume" && state.status === "paused") state.status = "live";
+  else if (action === "speed" && Number(value) > 0 && Number(value) <= 16) state.speed = Number(value);
+  else if (action === "autoskip") state.autoSkip = Boolean(value);
+  else if (action === "next") {
+    const next = nextPending();
+    if (next) jumpTo(next.spec.open - 4);
+  } else if (action === "seek" && Number.isFinite(Number(value))) jumpTo(Number(value));
+  else if (action === "new") newRound();
+  else if (action === "prepare") {
+    newRound();
+    bots.setEnabled(true);
+    Object.assign(state, { speed: 1, autoSkip: true });
+  } else if (action === "bots") bots.setEnabled(Boolean(value));
+  else throw Object.assign(new Error(`Bilinmeyen komut: ${action}`), { code: 400 });
 }
 
 const server = http.createServer(async (req, res) => {
@@ -357,7 +386,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { "content-type": "application/json", "cache-control": "public, max-age=3600" });
       return res.end(track);
     }
-    if (req.method === "GET" && (url === "/" || url === "/health")) return reply(200, { ok: true, network: NETWORK, market });
+    if (req.method === "GET" && (url === "/" || url === "/health")) return reply(200, { ok: true, network: NETWORK, contract });
     if (req.method === "POST" && url === "/rpc") return reply(200, await proxyRpc(await readBody(req)));
     if (req.method === "POST" && url === "/read") {
       const calls = parseCalls(await readBody(req));
@@ -379,31 +408,13 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && url === "/control") {
       if (ADMIN_TOKEN && req.headers["x-admin-token"] !== ADMIN_TOKEN) return reply(401, { error: "Yönetici şifresi yanlış" });
       const { action, value } = await readBody(req);
-      if (action === "start") await start();
-      else if (action === "pause" && state.status === "live") state.status = "paused";
-      else if (action === "resume" && state.status === "paused") state.status = "live";
-      else if (action === "speed" && Number(value) > 0) {
-        state.cruise = Number(value);
-        if (!state.slowmo) state.speed = state.cruise;
-      } else if (action === "director") {
-        state.director = Boolean(value);
-        if (!state.director) Object.assign(state, { slowmo: false, speed: state.cruise });
-      } else if (action === "prepare") {
-        // One click before the talk: fresh match, bots on, cruise 30x, director on.
-        await newMatch();
-        bots.setEnabled(true);
-        Object.assign(state, { director: true, cruise: 30, speed: 30, slowmo: false });
-      }
-      else if (action === "skip") skipToNextGoal(Number(value) || 20);
-      else if (action === "new") await newMatch();
-      else if (action === "bots") bots.setEnabled(Boolean(value));
-      else return reply(400, { error: `Bilinmeyen komut: ${action}` });
+      await control(String(action), value);
       broadcast();
       return reply(200, snapshot());
     }
     reply(404, { error: "not found" });
   } catch (e: any) {
-    reply(500, { error: e?.shortMessage || e?.message || String(e) });
+    reply(e?.code === 400 ? 400 : 500, { error: e?.shortMessage || e?.message || String(e) });
   }
 });
 
@@ -416,22 +427,23 @@ wss.on("connection", (ws) => {
 });
 
 async function main() {
-  await locateCurrentMatch();
-  await ensurePlayers();
-  await ensureMatchHasPlayers();
+  newRound();
   await feed.start();
   await bots.init();
+  const house = (await publicClient.readContract({ address: contract, abi, functionName: "house" })) as bigint;
+  const oracleBal = await publicClient.getBalance({ address: oracleAccount.address });
   server.listen(PORT, () => {
-    console.log(`Tribün server on http://localhost:${PORT}  (${NETWORK}, market ${market}, match ${state.matchId})`);
+    console.log(`Tribün Live on http://localhost:${PORT}  (${NETWORK}, contract ${contract})`);
+    console.log(`  ${marketsFile.markets.length} markets · house ${formatEther(house)} MON · oracle ${formatEther(oracleBal)} MON`);
+    if (oracleBal < 10n ** 19n) console.log("  note: oracle under 10 MON, its transactions are spaced 1.4 s apart (Monad reserve rule)");
   });
   let last = performance.now();
   setInterval(() => {
     const now = performance.now();
-    const dt = (now - last) / 1000;
+    tick((now - last) / 1000);
     last = now;
-    void tick(dt);
   }, 100);
-  setInterval(() => broadcast(), 500);
+  setInterval(broadcast, 500);
 }
 
 main().catch((e) => {

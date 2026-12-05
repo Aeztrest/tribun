@@ -1,0 +1,7 @@
+{
+  "network": "monadTestnet",
+  "chainId": 10143,
+  "address": "0x5ab9fbdcb1cae9b66b3b72d03b2d9c158f8f5f91",
+  "startBlock": 85526486,
+  "oracle": "0xe02AF9A50F29C36C2CE4f7e637B06CAfF80E82f3"
+}

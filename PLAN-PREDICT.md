@@ -29,8 +29,8 @@ resolve / voidMarket` (oracle), `bet / claim / payout` (oyuncu). Kazanan taraf b
 
 ## Aşamalar
 1. ✅ Fırsat motoru: `shared/markets/wc2022-final.json`
-2. ✅ Kontrat + testler
-3. Sunucu: replay saati 1x, zamanlayıcı (open/lock/resolve), botlar, faucet, WebSocket
-4. Arayüz: Polymarket tarzı canlı tahmin akışı (geri sayım, Evet ¢ / Hayır ¢, olası kazanç),
-   video/saha senkronu, portföy ve kâr-zarar, büyük ekran (video + açık tahminler + AI günlüğü + lider tablosu)
-5. Testnet dağıtımı, sunum akışı ve tanıtım videosu
+2. ✅ Kontrat + testler (16 test), testnet'te doğrulanmış
+3. ✅ Sunucu: replay saati 1x, zamanlayıcı (open/lock/resolve), boşluk atlama, botlar, musluk, WebSocket
+4. ✅ Arayüz: tek dokunuşla Evet/Hayır, geri sayım, olası kazanç, otomatik ödeme, sonuçlar,
+   sıralama; büyük ekranda video/saha + tahmin bandı + AI günlüğü; yönetim paneli
+5. ✅ Testnet dağıtımı ve uçtan uca duman testi; sunum akışı DEMO.md

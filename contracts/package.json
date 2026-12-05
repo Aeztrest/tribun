@@ -8,7 +8,9 @@
     "compile": "hardhat compile",
     "node": "hardhat node",
     "deploy:localhost": "hardhat run scripts/deploy.ts --network localhost",
-    "deploy:monadTestnet": "hardhat run scripts/deploy.ts --network monadTestnet"
+    "deploy:monadTestnet": "hardhat run scripts/deploy.ts --network monadTestnet",
+    "deploy:predict:localhost": "hardhat run scripts/deploy-predict.ts --network localhost",
+    "deploy:predict:monadTestnet": "hardhat run scripts/deploy-predict.ts --network monadTestnet"
   },
   "keywords": [],
   "author": "",

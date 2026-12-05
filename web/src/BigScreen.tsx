@@ -1,365 +1,324 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { KIND_TR, mon, short } from "./chain";
-import { useStore, type ChainEvent, type Store } from "./store";
-import { changePct } from "./ui";
-import { countEvents, CountUp, EventChips, Flash, Jersey, Pitch, PriceRace, Qr, RACE_COLORS, Scorebug, Spark } from "./components";
-import { cardFx, enableSound, goalFx, isSoundOn } from "./fx";
-import { Badge, Button, Card, CardHeader, Change, cx, LiveDot } from "./ui/kit";
+import { useEffect, useRef, useState } from "react";
+import { useStore, yesCents, type Market, type Store } from "./store";
+import { Qr, Scorebug } from "./components";
+import {
+  AiLog,
+  Countdown,
+  getSyncText,
+  KIND,
+  Leaderboard,
+  localVideoName,
+  setLocalVideo,
+  setSyncText,
+  useStandings,
+  useTick,
+  VideoStage,
+} from "./live";
+import { mon, short } from "./chain";
+import { chime, coin, enableSound, goalFx, isSoundOn } from "./fx";
+import { Badge, Button, Card, CardHeader, cx } from "./ui/kit";
 
-const WINDOW = 60;
-const ROW = 52;
-const n = (wei: bigint) => Number(wei) / 1e18;
+// Projector view: the match (video or live pitch) with the market that is open right now laid
+// over it, the AI analyst's log, the open markets and the leaderboard. Phones join by QR.
 
 export function BigScreen({ store }: { store: Store }) {
-  const s = useStore(store, (x) => x);
   const { match } = store.ctx.config;
-  const [now, setNow] = useState(Date.now());
+  const server = useStore(store, (s) => s.server);
   const [sound, setSound] = useState(isSoundOn());
-  // As many market rows as fit the screen (projectors differ), between 5 and 10.
-  const boardRef = useRef<HTMLDivElement>(null);
-  const [rows, setRows] = useState(10);
-  useEffect(() => {
-    const el = boardRef.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => setRows(Math.max(5, Math.min(10, Math.floor(el.clientHeight / ROW)))));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 250);
-    return () => clearInterval(t);
-  }, []);
-
-  const buckets = Array.from({ length: WINDOW }, () => ({ bot: 0, human: 0 }));
-  for (const t of s.trades) {
-    const age = Math.floor((now - t.t) / 1000);
-    if (age >= 0 && age < WINDOW) buckets[WINDOW - 1 - age][t.bot ? "bot" : "human"]++;
-  }
-  const tps = buckets.slice(-5).reduce((a, b) => a + b.bot + b.human, 0) / 5;
-  const humans = new Set(s.trades.filter((t) => !t.bot).map((t) => t.trader.toLowerCase())).size;
-  const events = countEvents(s.server?.feed);
-  const oracleMs = (s.server?.feed || []).map((f) => f.ms).filter((x): x is number => typeof x === "number");
-  const medianMs = oracleMs.length ? [...oracleMs].sort((a, b) => a - b)[Math.floor(oracleMs.length / 2)] : null;
-  const paid = s.chainEvents.reduce((a, e) => a + e.dividend, 0n);
-
-  const board = useMemo(
-    () =>
-      match.players
-        .map((p) => ({ p, st: s.players[p.id] }))
-        .filter((x) => x.st)
-        .sort((a, b) => Number(b.st.price - a.st.price))
-        .slice(0, rows),
-    [s.players, match.players, rows],
-  );
-  const rankOf = new Map(board.map((b, i) => [b.p.id, i]));
-  // Share of total market value (supply × price) per player, for the bar under each name.
-  const capOf = (id: number) => Number(s.players[id]?.supply ?? 0n) * Number(s.players[id]?.price ?? 0n);
-  const totalCap = match.players.reduce((a, p) => a + capOf(p.id), 0) || 1;
-  const nameOf = (id: number) => match.players.find((p) => p.id === id)?.name || `#${id}`;
-
-  const lastGoal = s.chainEvents.find((e) => e.kind === "Goal");
-  const showGoal = lastGoal && now - lastGoal.t < 14_000;
-  const lastCard = s.chainEvents.find((e) => e.kind === "RedCard" || e.kind === "YellowCard");
-  useEffect(() => {
-    if (lastGoal && Date.now() - lastGoal.t < 3000) goalFx(match[match.players.find((p) => p.id === lastGoal.playerId)!.team].color);
-  }, [lastGoal?.key]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (lastCard && Date.now() - lastCard.t < 3000) cardFx();
-  }, [lastCard?.key]); // eslint-disable-line react-hooks/exhaustive-deps
-
+  const [videoPanel, setVideoPanel] = useState(false);
+  const rows = useStandings(store);
   const joinUrl = import.meta.env.VITE_PUBLIC_URL || `${location.origin}/`;
-  const ticker = s.trades.slice(0, 16);
+  const markets = server?.markets ?? [];
+  const open = markets.filter((m) => m.phase === "open").reverse();
+  const active = markets.filter((m) => m.phase === "open" || m.phase === "locked").reverse();
+  const result = useLatestResult(markets);
+
+  useBigSounds(store, markets);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key.toLowerCase() === "v" && !(e.target instanceof HTMLInputElement) && setVideoPanel((v) => !v);
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, []);
 
   return (
-    <div className="relative flex h-dvh flex-col gap-4 overflow-hidden p-5 pb-0">
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-0 -z-10"
-        style={{ background: `radial-gradient(60% 50% at 0% 0%, ${match.home.color}26, transparent 70%), radial-gradient(60% 50% at 100% 0%, ${match.away.color}33, transparent 70%)` }}
-      />
-      {/* Header */}
-      <header className="grid grid-cols-[1fr_auto_1fr] items-center gap-6">
+    <div className="flex h-dvh flex-col gap-3 overflow-hidden p-4 2xl:gap-4 2xl:p-6">
+      <header className="flex items-center gap-4">
+        <div className="flex size-10 items-center justify-center rounded-xl bg-accent text-lg font-black text-white">T</div>
+        <div>
+          <div className="text-xl font-bold leading-tight">Tribün Live</div>
+          <div className="hidden text-xs text-ink-2 2xl:block">Yapay zekâ anı yakalar, tribün saniyeler içinde tahmin eder · Monad</div>
+        </div>
+        <Badge tone="monad" className="whitespace-nowrap">replay demo</Badge>
+        <div className="mx-auto w-[min(520px,40vw)]">
+          <Scorebug match={match} server={server} store={store} />
+        </div>
+        {!sound && (
+          <Button
+            variant="secondary"
+            size="sm"
+            className="whitespace-nowrap"
+            onClick={() => {
+              enableSound();
+              setSound(true);
+            }}
+          >
+            Sesi aç
+          </Button>
+        )}
         <div className="flex items-center gap-3">
-          <div className="flex size-11 items-center justify-center rounded-lg bg-accent text-lg font-black text-white">T</div>
-          <div>
-            <div className="text-2xl font-black tracking-tight">Tribün</div>
-            <div className="hidden whitespace-nowrap text-xs font-medium text-ink-2 2xl:block">Canlı maç borsası · Monad</div>
+          <Qr url={joinUrl} size={64} />
+          <div className="hidden text-sm xl:block">
+            <div className="text-ink-2">Telefonla katıl</div>
+            <div className="font-semibold text-blue-300">{joinUrl.replace(/^https?:\/\//, "").replace(/\/$/, "")}</div>
           </div>
-        </div>
-        <div className="w-[380px] 2xl:w-[520px]">
-          <Scorebug match={match} server={s.server} store={store} size="lg" />
-        </div>
-        <div className="flex items-center justify-end gap-2">
-          {(
-            [
-              ["İşlem / sn", tps.toFixed(1), "text-up"],
-              ["Oracle onayı", medianMs !== null ? `${medianMs} ms` : "–", "", "hidden xl:block"],
-              ["Katılımcı", String(humans), "", "hidden xl:block"],
-              ["Ödül havuzu", <><CountUp value={n(s.pool ?? 0n)} digits={2} /> MON</>, "text-gold"],
-            ] as [string, React.ReactNode, string, string?][]
-          ).map(([k, v, c, show]) => (
-            <div key={k} className={cx(show, "min-w-[92px] rounded-xl border border-line bg-surface px-3 py-2 2xl:min-w-[116px] 2xl:px-3.5")}>
-              <div className="whitespace-nowrap text-[10px] font-semibold uppercase tracking-wider text-ink-2">{k}</div>
-              <div className={cx("whitespace-nowrap text-xl font-bold tabular-nums", c)}>{v}</div>
-            </div>
-          ))}
-          {!sound && (
-            <Button
-              size="sm"
-              variant="secondary"
-              className="h-[58px] whitespace-nowrap"
-              onClick={() => {
-                enableSound();
-                setSound(true);
-              }}
-            >
-              Sesi aç
-            </Button>
-          )}
         </div>
       </header>
 
-      {/* Main */}
-      <main className="grid min-h-0 flex-1 grid-cols-[minmax(0,1.5fr)_minmax(440px,1fr)] gap-4">
-        <div className="grid min-h-0 grid-rows-[minmax(0,1fr)_auto] gap-4">
-          <Card className="flex min-h-0 items-center justify-center p-3">
-            <div className="aspect-[113/76] h-full max-h-full max-w-full">
-              <Pitch store={store} />
-            </div>
-          </Card>
-          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)] gap-4">
-            <Card className="overflow-hidden">
-              <CardHeader
-                title={
-                  <span className="flex items-center gap-2">
-                    Maç olayları {s.server?.status === "live" && <LiveDot />}
-                  </span>
-                }
-                sub="Oracle her olayı zincire yazar"
-              />
-              <ol className="divide-y divide-line">
-                {(s.server?.feed ?? []).slice(0, 4).map((f, i) => (
-                  <li key={`${f.minute}-${f.kind}-${f.player}-${i}`} className="flex items-center gap-3 px-4 py-2 text-sm">
-                    <span className="w-9 font-bold tabular-nums text-ink-2">{f.minute}'</span>
-                    <Badge tone={f.kind === "Goal" ? "gold" : f.kind === "RedCard" ? "down" : f.kind === "Save" || f.kind === "Assist" ? "accent" : "neutral"}>
-                      {KIND_TR[f.kind]}
-                    </Badge>
-                    <span className="flex-1 truncate font-medium" lang="en">
-                      {f.playerName}
-                    </span>
-                    {f.ms !== undefined && <span className="text-xs font-semibold text-up">{f.ms} ms</span>}
-                  </li>
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_380px] gap-3 2xl:grid-cols-[minmax(0,1fr)_460px] 2xl:gap-4">
+        <div className="flex min-h-0 flex-col gap-3">
+          <VideoStage
+            store={store}
+            className="min-h-0 flex-1"
+            overlay={
+              <>
+                {open[0] ? <OpenBanner store={store} m={open[0]} /> : result ? <ResultBanner m={result} /> : null}
+                {!open[0] && !result && <AnalystChip store={store} />}
+              </>
+            }
+          />
+          <BetTicker store={store} />
+        </div>
+
+        <div className="flex min-h-0 flex-col gap-3">
+          <Card className="min-h-0 shrink-0">
+            <CardHeader title="Sonuç bekleyenler" sub={active.length > (open[0] ? 1 : 0) ? "Kilitlendi, an geliyor" : "Açık tahmin videonun üstünde"} />
+            <div className="space-y-2 p-3">
+              {active
+                .filter((m) => m.chainId !== open[0]?.chainId)
+                .slice(0, 3)
+                .map((m) => (
+                  <LockedRow key={m.chainId} store={store} m={m} />
                 ))}
-                {!s.server?.feed.length && <li className="px-4 py-6 text-center text-sm text-ink-2">Maç başlayınca olaylar burada akar</li>}
-              </ol>
-            </Card>
-            <Card className="flex flex-col overflow-hidden">
-              <CardHeader
-                title="Fiyat yarışı"
-                sub="En değerli 5 oyuncu · son 5 dk"
-                right={
-                  <span className="whitespace-nowrap text-[11px] text-zinc-400">
-                    {s.trades.length.toLocaleString("tr-TR")} işlem · {humans} kişi
-                  </span>
-                }
-              />
-              <div className="flex min-h-[150px] flex-1 px-4 py-2">
-                <PriceRace
-                  className="h-full"
-                  series={board.slice(0, 5).map((b, i) => ({ id: b.p.id, name: b.p.name, color: RACE_COLORS[i], history: s.players[b.p.id]?.history ?? [] }))}
-                />
-              </div>
-            </Card>
-          </div>
-        </div>
-
-        <div className="grid min-h-0 grid-rows-[minmax(0,1fr)_auto] gap-4">
-          <Card className="flex min-h-0 flex-col overflow-hidden">
-            <CardHeader title="Borsa" sub={`En değerli ${rows} oyuncu · fiyat hisse başına MON`} right={<Badge tone="up">3 dk değişim</Badge>} />
-            <div ref={boardRef} className="relative mx-3 my-3 min-h-0 flex-1">
-              {match.players.map((p) => {
-                const r = rankOf.get(p.id);
-                const st = s.players[p.id];
-                if (r === undefined || !st) return null;
-                const pct = changePct(st);
-                return (
-                  <div
-                    key={p.id}
-                    className="absolute inset-x-0 grid h-[46px] grid-cols-[24px_32px_1fr_84px_68px] 2xl:grid-cols-[24px_32px_1fr_64px_84px_68px] items-center gap-3 rounded-xl px-3 transition-transform duration-700 ease-[cubic-bezier(.3,1.2,.4,1)] odd:bg-white/[0.025]"
-                    style={{ transform: `translateY(${r * ROW}px)` }}
-                  >
-                    <span className="text-center text-sm font-bold tabular-nums text-ink-2">{r + 1}</span>
-                    <Jersey player={p} match={match} size={30} />
-                    <span className="min-w-0">
-                      <span className="flex items-center gap-2">
-                        <span className="truncate text-[15px] font-semibold" lang="en">
-                          {p.name}
-                        </span>
-                        <EventChips c={events[p.id]} />
-                      </span>
-                      <span className="mt-1 flex items-center gap-2">
-                        <span className="h-1 w-16 shrink-0 overflow-hidden rounded-full bg-surface-2 2xl:w-24">
-                          <span className="block h-full rounded-full bg-accent transition-[width] duration-700" style={{ width: `${Math.min(100, (capOf(p.id) / totalCap) * 400)}%` }} />
-                        </span>
-                        <span className="truncate whitespace-nowrap text-[11px] text-ink-2">
-                          {((capOf(p.id) / totalCap) * 100).toFixed(1)}% pay · {st.supply.toString()} hisse
-                        </span>
-                      </span>
-                    </span>
-                    <Spark points={st.history.map((h) => Number(h.price))} color={pct >= 0 ? "#3db468" : "#f26d70"} w={64} h={24} fill={false} className="hidden 2xl:block" />
-                    <Flash value={st.price} className="text-right text-lg font-bold">
-                      {mon(st.price, 4)}
-                    </Flash>
-                    <Change pct={pct} className="text-right" />
-                  </div>
-                );
-              })}
+              {active.length <= (open[0] ? 1 : 0) && <div className="py-1 text-center text-sm text-ink-2">Şu an bekleyen tahmin yok.</div>}
             </div>
           </Card>
-          <Card className="grid grid-cols-[auto_1fr] gap-5 p-4">
-            <div className="flex flex-col items-center gap-2">
-              <Qr url={joinUrl} size={124} />
-              <div className="text-center text-xs text-ink-2">Ücretsiz 0,2 MON</div>
-            </div>
-            <div className="min-w-0">
-              <div className="text-xl font-bold tracking-tight">Telefonundan katıl</div>
-              <div className="truncate text-base font-semibold text-blue-300">{joinUrl.replace(/^https?:\/\//, "").replace(/\/$/, "")}</div>
-              <ol className="mt-3 space-y-1.5 text-sm">
-                {[
-                  ["Oyuncu hissesi al", "fiyat talep arttıkça yükselir"],
-                  ["Gol olsun", "havuzun %5'i hissedarlara, saniyeler içinde"],
-                  ["Geç kalan kazanamaz", `golden ${store.ctx.config.snapshotDelay * 0.4} sn önceki hisse sayılır`],
-                ].map(([a, b], i) => (
-                  <li key={a} className="flex gap-2.5">
-                    <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-accent text-[11px] font-bold text-white">{i + 1}</span>
-                    <span className="min-w-0 truncate">
-                      <b className="font-semibold">{a}</b> <span className="hidden text-ink-2 2xl:inline">· {b}</span>
-                    </span>
-                  </li>
-                ))}
-              </ol>
-              <div className="mt-3 flex items-end justify-between gap-3 text-xs">
-                <span>
-                  <span className="whitespace-nowrap text-ink-2">Dağıtılan temettü </span>
-                  <span className="font-semibold text-gold">{mon(paid, 3)} MON</span>
-                </span>
-                {match.credit && <span className="text-right text-ink-2">{match.credit}</span>}
-              </div>
+          <Card className="min-h-0 flex-1 overflow-hidden">
+            <CardHeader title="AI analist" sub="Gördüğü, açtığı, kilitlediği ve sonuçlandırdığı her şey" />
+            <div className="p-3">
+              <AiLog store={store} limit={9} big />
             </div>
           </Card>
-        </div>
-      </main>
-
-      {/* Ticker */}
-      <footer className="-mx-5 flex h-11 items-center overflow-hidden border-t border-line bg-black">
-        <span className="z-10 flex h-full shrink-0 items-center gap-2 bg-accent px-4 text-xs font-bold uppercase tracking-wider text-white">
-          <LiveDot /> Canlı işlemler
-        </span>
-        <div className="relative flex-1 overflow-hidden">
-          <div className="flex w-max animate-ticker gap-8 pl-6">
-            {[...ticker, ...ticker].map((t, i) => (
-              <span key={`${t.key}-${i}`} className={cx("whitespace-nowrap text-sm", t.mine ? "text-gold" : "text-zinc-400")}>
-                <span className={t.isBuy ? "text-up" : "text-down"}>{t.isBuy ? "▲" : "▼"}</span> {t.bot ? "bot" : short(t.trader)} {t.isBuy ? "aldı" : "sattı"}{" "}
-                <b className="text-zinc-100">{t.amount}×</b> <span lang="en">{nameOf(t.playerId)}</span>
-              </span>
-            ))}
-            {!ticker.length && <span className="text-sm text-ink-2">Maç başlayınca işlemler burada akar</span>}
-          </div>
-        </div>
-      </footer>
-
-      {showGoal && lastGoal && <TvGoal store={store} ev={lastGoal} now={now} />}
-    </div>
-  );
-}
-
-function TvGoal({ store, ev, now }: { store: Store; ev: ChainEvent; now: number }) {
-  const { match, snapshotDelay } = store.ctx.config;
-  const trades = useStore(store, (x) => x.trades);
-  const feed = useStore(store, (x) => x.server?.feed);
-  const player = match.players.find((p) => p.id === ev.playerId)!;
-  const color = match[player.team].color;
-  const item = feed?.find((f) => f.player === ev.playerId && f.kind === "Goal" && f.minute === ev.minute);
-  // Bought after the snapshot block: these wallets get nothing from this goal.
-  const late = trades.filter((t) => t.playerId === ev.playerId && t.isBuy && t.block > ev.snapshotBlock && t.t >= ev.t - 20_000);
-  const lateWallets = [...new Map(late.map((t) => [t.trader.toLowerCase(), t])).values()];
-  const earners = ev.earners || [];
-  const age = now - ev.t;
-
-  return (
-    <div className="absolute inset-0 z-30 flex items-center bg-page/90 p-12 backdrop-blur-xl animate-fade-in">
-      <div className="pointer-events-none absolute inset-0" style={{ background: `radial-gradient(60% 80% at 20% 40%, ${color}55, transparent)` }} />
-      <div className="relative grid w-full grid-cols-[1fr_1.15fr] items-center gap-12">
-        <div>
-          <Badge tone="gold" className="text-sm">
-            {ev.minute}' · {match[player.team].name}
-          </Badge>
-          <div className="mt-4 font-display text-[200px] leading-[0.8] tracking-wide animate-slam">GOL</div>
-          <div className="mt-6 flex items-center gap-5">
-            <Jersey player={player} match={match} size={96} />
-            <div className="text-6xl font-black tracking-tight" lang="en">
-              {player.name}
-            </div>
-          </div>
-          <div className="mt-8 flex items-end gap-6">
-            <div>
-              <div className="text-sm font-semibold uppercase tracking-wider text-zinc-400">Hissedarlara dağıtılan</div>
-              <div className="text-6xl font-bold tabular-nums text-gold">
-                <CountUp value={n(ev.dividend)} digits={4} ms={1200} /> <span className="text-3xl text-gold/70">MON</span>
-              </div>
-            </div>
-            {item?.ms !== undefined && (
-              <div className="mb-2 rounded-xl bg-up/10 px-4 py-2 ring-1 ring-inset ring-up/25">
-                <div className="text-xs text-up/80">zincirde</div>
-                <div className="text-2xl font-bold text-up">{item.ms} ms</div>
-              </div>
-            )}
-          </div>
-        </div>
-        <div className="grid grid-cols-2 gap-4">
-          <Card className="overflow-hidden bg-surface/90">
-            <CardHeader title="Kazananlar" sub={`Golden ${snapshotDelay} blok önce hissesi olanlar · ${earners.length}`} />
-            <div className="space-y-1.5 p-3">
-              {earners.slice(0, 8).map((e, i) => (
-                <div
-                  key={e.address}
-                  className={cx("flex items-center justify-between rounded-lg bg-white/[0.04] px-3 py-2 font-mono text-[15px] animate-row-in", e.mine && "ring-1 ring-gold")}
-                  style={{ animationDelay: `${i * 90}ms` }}
-                >
-                  <span className="text-zinc-300">
-                    {e.bot ? "bot " : ""}
-                    {short(e.address)}
-                  </span>
-                  <span className="font-semibold text-gold">+{mon(e.share, 4)}</span>
-                </div>
-              ))}
-              {!earners.length && (
-                <div className="px-2 py-6 text-center text-sm text-ink-2">
-                  {ev.dividend === 0n ? "Golden önce kimsede hisse yoktu: havuz bir sonraki gole kaldı" : "hesaplanıyor…"}
-                </div>
-              )}
-            </div>
-          </Card>
-          <Card className="overflow-hidden bg-surface/90">
-            <CardHeader title="Golden sonra alanlar" sub="Bu golden pay: 0 MON" />
-            <div className="space-y-1.5 p-3">
-              {lateWallets.slice(0, 8).map((t, i) => (
-                <div key={t.key} className="flex items-center justify-between rounded-lg bg-down/[0.07] px-3 py-2 font-mono text-[15px] animate-row-in" style={{ animationDelay: `${i * 90}ms` }}>
-                  <span className="text-zinc-300">
-                    {t.bot ? "bot " : ""}
-                    {short(t.trader)}
-                  </span>
-                  <span className="font-semibold text-down">0</span>
-                </div>
-              ))}
-              {!lateWallets.length && <div className="px-2 py-6 text-center text-sm text-ink-2">{age < 4000 ? "geç kalanlar geliyor…" : "kimse geç kalmadı"}</div>}
-            </div>
-            <div className="border-t border-line px-4 py-3 text-xs leading-relaxed text-zinc-400">
-              Golü ekranda görüp hemen alan kazanamaz: temettü {snapshotDelay} blok (~{snapshotDelay * 0.4} sn) önceki bakiyeye göre dağıtılır.
+          <Card className="shrink-0">
+            <CardHeader title="Sıralama" sub="Kâr / zarar · MON" />
+            <div className="px-4 py-1">
+              <Leaderboard store={store} rows={rows} limit={innerHeight > 1000 ? 5 : 4} big />
             </div>
           </Card>
         </div>
       </div>
+
+      {videoPanel && <VideoPanel store={store} onClose={() => setVideoPanel(false)} />}
+    </div>
+  );
+}
+
+/** A market waiting for its result (or a second open one), in one line. */
+function LockedRow({ store, m }: { store: Store; m: Market }) {
+  const pool = useStore(store, (s) => s.pools[m.chainId]);
+  const yc = yesCents(pool, m.prior);
+  return (
+    <div className="flex items-center gap-3 rounded-lg bg-surface-2/70 px-3 py-2 text-sm">
+      <span className="h-6 w-1 shrink-0 rounded-full" style={{ background: store.ctx.config.match[m.team].color }} />
+      <span className="min-w-0 flex-1 truncate">{m.question}</span>
+      <span className="shrink-0 tabular-nums text-up">{yc}¢</span>
+      <span className={cx("shrink-0 text-xs font-semibold", m.phase === "open" ? "text-rose-300" : "text-gold")}>{m.phase === "open" ? "Açık" : "Kilitli"}</span>
+    </div>
+  );
+}
+
+/** The market that is open right now, over the video. */
+function OpenBanner({ store, m }: { store: Store; m: Market }) {
+  const pool = useStore(store, (s) => s.pools[m.chainId]);
+  const team = store.ctx.config.match[m.team];
+  const yc = yesCents(pool, m.prior);
+  return (
+    <div className="absolute inset-x-4 bottom-4 animate-pop-in rounded-2xl border border-white/10 bg-black/75 p-5 backdrop-blur-md 2xl:inset-x-6 2xl:bottom-6">
+      <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.2em] text-sky-300">
+        <span className="flex size-6 items-center justify-center rounded-md bg-monad/30 text-[10px] text-violet-100">AI</span>
+        Fırsat yakalandı · {KIND[m.kind].label}
+        <span className="h-3 w-1 rounded-full" style={{ background: team.color }} />
+        {team.short}
+      </div>
+      <div className="mt-2 flex items-end gap-6">
+        <div className="min-w-0 flex-1">
+          <div className="text-3xl font-bold leading-tight text-white 2xl:text-4xl">{m.question}</div>
+          <div className="mt-1.5 text-base text-zinc-300">{m.analysis}</div>
+        </div>
+        <div className="flex shrink-0 gap-3">
+          <div className="w-32 rounded-xl bg-up/20 py-3 text-center">
+            <div className="text-sm font-semibold text-up">Evet</div>
+            <div className="font-display text-5xl leading-none tabular-nums text-white">{yc}¢</div>
+          </div>
+          <div className="w-32 rounded-xl bg-down/20 py-3 text-center">
+            <div className="text-sm font-semibold text-down">Hayır</div>
+            <div className="font-display text-5xl leading-none tabular-nums text-white">{100 - yc}¢</div>
+          </div>
+        </div>
+      </div>
+      <div className="mt-4 flex items-center gap-4">
+        <div className="flex-1">
+          <Countdown store={store} m={m} big />
+        </div>
+        <div className="text-sm tabular-nums text-zinc-300">
+          {pool?.bettors.size ?? 0} kişi · {mon(pool ? pool.yes + pool.no : 0n, 3)} MON
+          {m.ms !== undefined && <span className="ml-2 text-violet-300">zincirde {m.ms} ms</span>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ResultBanner({ m }: { m: Market }) {
+  return (
+    <div
+      className={cx(
+        "absolute inset-x-4 bottom-4 flex animate-slam items-center gap-5 rounded-2xl p-5 backdrop-blur-md 2xl:inset-x-6 2xl:bottom-6",
+        m.outcome ? "bg-up/85" : "bg-down/85",
+      )}
+    >
+      <div className="font-display text-7xl leading-none text-white">{m.outcome ? "EVET" : "HAYIR"}</div>
+      <div className="min-w-0 text-xl font-semibold text-white/90">{m.question}</div>
+    </div>
+  );
+}
+
+function AnalystChip({ store }: { store: Store }) {
+  const st = useStore(store, (s) => s.server);
+  useTick(1000);
+  if (!st || st.status !== "live") return null;
+  return (
+    <div className="absolute bottom-4 left-4 flex items-center gap-2 rounded-full bg-black/70 px-3.5 py-2 text-sm text-zinc-200 backdrop-blur">
+      <span className="relative flex size-2">
+        <span className="absolute inset-0 rounded-full bg-sky-400 animate-live" />
+      </span>
+      Analist izliyor{st.nextIn !== null && st.nextIn < 60 ? " · fırsat yaklaşıyor" : ""}
+    </div>
+  );
+}
+
+/** A resolved market stays on screen for a few seconds. */
+function useLatestResult(markets: Market[]) {
+  const [shown, setShown] = useState<Market | null>(null);
+  const seen = useRef<Set<string>>(new Set());
+  const first = useRef(true);
+  useEffect(() => {
+    const fresh = markets.filter((m) => m.phase === "resolved" && !seen.current.has(m.chainId));
+    fresh.forEach((m) => seen.current.add(m.chainId));
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    if (fresh.length) setShown(fresh[fresh.length - 1]);
+  }, [markets]);
+  useEffect(() => {
+    if (!shown) return;
+    const t = setTimeout(() => setShown(null), 4500);
+    return () => clearTimeout(t);
+  }, [shown]);
+  return shown;
+}
+
+function useBigSounds(store: Store, markets: Market[]) {
+  const seen = useRef<Map<string, string>>(new Map());
+  const first = useRef(true);
+  const goals = useStore(store, (s) => s.server?.events.filter((e) => e.kind === "Goal").length ?? 0);
+  const lastGoals = useRef(goals);
+  useEffect(() => {
+    for (const m of markets) {
+      const before = seen.current.get(m.chainId);
+      seen.current.set(m.chainId, m.phase);
+      if (first.current || before === m.phase || !isSoundOn()) continue;
+      if (m.phase === "open") chime();
+      if (m.phase === "resolved" && m.outcome) coin();
+    }
+    first.current = false;
+  }, [markets]);
+  useEffect(() => {
+    if (goals > lastGoals.current) {
+      const g = store.state.server?.events.find((e) => e.kind === "Goal");
+      if (g) goalFx(store.ctx.config.match[g.team].color);
+    }
+    lastGoals.current = goals;
+  }, [goals, store]);
+}
+
+function BetTicker({ store }: { store: Store }) {
+  const bets = useStore(store, (s) => s.bets);
+  const markets = useStore(store, (s) => s.server?.markets ?? []);
+  const q = (id: string) => markets.find((m) => m.chainId === id);
+  const recent = bets.slice(0, 14);
+  return (
+    <div className="flex h-11 shrink-0 items-center gap-3 overflow-hidden rounded-xl border border-line bg-surface px-3">
+      <span className="shrink-0 text-xs font-semibold uppercase tracking-wider text-ink-2">Canlı işlemler</span>
+      <div className="flex min-w-0 gap-2 overflow-hidden">
+        {recent.length ? (
+          recent.map((b) => (
+            <span key={b.key} className="flex shrink-0 animate-row-in items-center gap-1.5 rounded-md bg-surface-2 px-2 py-1 text-xs tabular-nums">
+              <span className={b.mine ? "font-semibold text-blue-300" : "text-zinc-400"}>{b.bot ? "bot" : short(b.user)}</span>
+              <span className={b.yes ? "font-semibold text-up" : "font-semibold text-down"}>{b.yes ? "Evet" : "Hayır"}</span>
+              <span>{mon(b.amount, 3)}</span>
+              {q(b.id) && <span className="max-w-40 truncate text-ink-2">{KIND[q(b.id)!.kind].label}</span>}
+            </span>
+          ))
+        ) : (
+          <span className="text-xs text-ink-2">Tahmin açılınca işlemler burada akar.</span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Presenter only (press V): pick a local video file and line it up with the replay. */
+function VideoPanel({ store, onClose }: { store: Store; onClose: () => void }) {
+  const cfg = store.ctx.config.video;
+  const [sync, setSync] = useState(getSyncText(cfg?.sync));
+  const [name, setName] = useState(localVideoName());
+  return (
+    <div className="fixed bottom-6 left-6 z-50 w-[440px] rounded-xl border border-line bg-surface p-4 shadow-2xl" role="dialog" aria-label="Video ayarı">
+      <div className="flex items-center justify-between">
+        <div className="text-sm font-semibold">Maç videosu (yalnızca bu bilgisayarda)</div>
+        <button onClick={onClose} className="text-ink-2 hover:text-white" aria-label="Kapat">
+          ✕
+        </button>
+      </div>
+      <p className="mt-1 text-xs text-ink-2">
+        Hakkına sahip olduğun bir kaydı seç. Dosya yüklenmez, tarayıcıda oynar. Video yoksa canlı saha gösterilir.
+      </p>
+      <label className="mt-3 block text-xs font-semibold text-ink-2">
+        Dosya
+        <input
+          type="file"
+          accept="video/*"
+          className="mt-1 block w-full text-xs file:mr-3 file:rounded-md file:border-0 file:bg-surface-2 file:px-3 file:py-1.5 file:text-zinc-100"
+          onChange={(e) => {
+            setLocalVideo(e.target.files?.[0] ?? null);
+            setName(localVideoName());
+          }}
+        />
+      </label>
+      {name && <div className="mt-1 text-xs text-up">Seçili: {name}</div>}
+      <label className="mt-3 block text-xs font-semibold text-ink-2">
+        Devrelerin videodaki başlangıcı (devre:saniye veya devre:dk.sn)
+        <input
+          value={sync}
+          onChange={(e) => setSync(e.target.value)}
+          onBlur={() => setSyncText(sync)}
+          placeholder="1:5.12,2:57.40,3:111.05,4:128.30,5:142.10"
+          className="mt-1 w-full rounded-md bg-surface-2 px-2.5 py-1.5 font-mono text-xs text-zinc-100 outline-none ring-1 ring-line focus:ring-accent"
+        />
+      </label>
+      <div className="mt-2 text-[11px] text-ink-2">1–4: devreler ve uzatmalar, 5: penaltılar.</div>
     </div>
   );
 }

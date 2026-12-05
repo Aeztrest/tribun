@@ -67,18 +67,17 @@ function readJson<T>(rel: string): T {
   return JSON.parse(fs.readFileSync(file, "utf8")) as T;
 }
 
-export type Deployment = { network: string; chainId: number; address: Address; startBlock: number; matchId: number; oracle: Address };
+export type Deployment = { network: string; chainId: number; address: Address; startBlock: number; oracle: Address };
 export type MatchPlayer = { id: number; team: "home" | "away"; name: string; pos: string; number?: number };
-/** `at`: seconds on the replay timeline (defaults to minute * 60); `minute`: the broadcast minute. */
-export type MatchEventSpec = { minute: number; kind: EventKindName; player: number; at?: number };
 export type MatchData = {
   matchId: number;
   title: string;
   home: { name: string; short: string; color: string };
   away: { name: string; short: string; color: string };
   players: MatchPlayer[];
-  events: MatchEventSpec[];
-  /** Replay length in timeline seconds (default 94 minutes). */
+  /** Goals and cards for the scoreboard and the event feed (`at`: timeline seconds). */
+  events: { at: number; minute: number; kind: string; player: number }[];
+  /** Replay length of regular and extra time in timeline seconds. */
   duration?: number;
   /** Where each period starts on the timeline and which broadcast minute it starts at. */
   periods?: { start: number; minute: number }[];
@@ -86,25 +85,58 @@ export type MatchData = {
   credit?: string;
 };
 
-export const EVENT_KINDS = ["Goal", "Assist", "Save", "CleanSheet", "YellowCard", "RedCard", "OwnGoal"] as const;
-export type EventKindName = (typeof EVENT_KINDS)[number];
+/** One prediction market from tools/build_markets.py. Server-only: `outcome` must never reach a
+ *  browser before the market resolves. Times are seconds on the replay timeline. */
+export type MarketSpec = {
+  id: number;
+  kind: "attack" | "corner" | "freekick" | "penalty" | "shootout" | "window";
+  open: number;
+  lock: number;
+  resolve: number;
+  outcome: boolean;
+  prior: number;
+  question: string;
+  analysis: string;
+  team: "home" | "away";
+  player: number | null;
+  minute: number | null;
+  xg?: number;
+};
+export type MarketsFile = { match: string; credit: string; duration: number; shootoutStart: number; markets: MarketSpec[] };
 
-export const deployment = readJson<Deployment>(`shared/deployments/${NETWORK}.json`);
-export const abi = readJson<Abi>("shared/abi/TribunMarket.json");
-/** Which replay to run: shared/matches/<MATCH>.json (and its pitch track, if any). */
+export const deployment = readJson<Deployment>(`shared/deployments/${NETWORK}-predict.json`);
+export const abi = readJson<Abi>("shared/abi/TribunPredict.json");
+/** Which replay to run: shared/matches/<MATCH>.json, its markets and (optional) pitch track. */
 export const MATCH = process.env.MATCH || "wc2022-final";
 export const match = readJson<MatchData>(`shared/matches/${MATCH}.json`);
+export const markets = readJson<MarketsFile>(`shared/markets/${MATCH}.json`);
 const trackFile = path.join(ROOT, `shared/tracks/${MATCH}.json`);
 /** Ball and player positions for the live pitch, served as-is to browsers (null: synthetic pitch). */
 export const track: string | null = fs.existsSync(trackFile) ? fs.readFileSync(trackFile, "utf8") : null;
-export const eventAt = (e: MatchEventSpec) => e.at ?? e.minute * 60;
-export const MATCH_END = match.duration ?? 94 * 60;
+/** End of the replay, shoot-out included. */
+export const MATCH_END = markets.duration;
+export const SHOOTOUT_START = markets.shootoutStart;
 /** Timeline seconds to the broadcast clock (seconds), e.g. the start of extra time shows 90:00. */
 export function displayClock(t: number) {
   const ps = match.periods ?? [{ start: 0, minute: 0 }];
   const p = [...ps].reverse().find((x) => t >= x.start) ?? ps[0];
   return p.minute * 60 + (t - p.start);
 }
+
+/** Optional match video (never committed): VIDEO_URL is a file URL or a YouTube id, VIDEO_SYNC the
+ *  video second at which each period kicks off, e.g. "1:312,2:3420,3:6400,4:7380,5:8700". */
+export const video = process.env.VIDEO_URL
+  ? {
+      url: process.env.VIDEO_URL,
+      kind: /^[\w-]{11}$/.test(process.env.VIDEO_URL) ? ("youtube" as const) : ("file" as const),
+      sync: Object.fromEntries(
+        (process.env.VIDEO_SYNC || "")
+          .split(",")
+          .map((x) => x.split(":").map(Number))
+          .filter((x) => x.length === 2 && x.every(Number.isFinite)),
+      ) as Record<number, number>,
+    }
+  : null;
 
 function key(name: "DEPLOYER_KEY" | "ORACLE_KEY", local: Hex): Hex {
   if (isLocal) return local;
