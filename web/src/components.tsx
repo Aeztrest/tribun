@@ -365,3 +365,84 @@ export function EventChips({ c, className }: { c?: EventCounts[number]; classNam
     </span>
   );
 }
+
+// ---- Price race (several players on one time axis) ------------------------------------------
+
+export const RACE_COLORS = ["#60a5fa", "#f5b83d", "#3db468", "#c084fc", "#f26d70"];
+
+/** Multi-line price chart with a glowing head and a label at the end of each line. */
+export function PriceRace({
+  series,
+  windowMs = 5 * 60_000,
+  className,
+}: {
+  series: { id: number; name: string; color: string; history: { t: number; price: bigint }[] }[];
+  windowMs?: number;
+  className?: string;
+}) {
+  // Drawn at the container's real pixel size so text stays crisp and readable.
+  const box = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 600, h: 200 });
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setSize({ w: Math.max(300, el.clientWidth), h: Math.max(120, el.clientHeight) }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const W = size.w, H = size.h, R = 150; // R: room for labels on the right
+  const now = Date.now();
+  const from = now - windowMs;
+  const lines = series.map((s) => {
+    const pts = s.history.filter((h) => h.t >= from).map((h) => ({ t: h.t, v: Number(h.price) / 1e18 }));
+    const last = s.history[s.history.length - 1];
+    if (last && (!pts.length || pts[0].t > from)) pts.unshift({ t: from, v: Number((s.history.filter((h) => h.t < from).pop() ?? s.history[0]).price) / 1e18 });
+    if (last) pts.push({ t: now, v: Number(last.price) / 1e18 });
+    return { ...s, pts };
+  });
+  const all = lines.flatMap((l) => l.pts.map((p) => p.v));
+  const lo = Math.min(...all, Infinity) * 0.97, hi = Math.max(...all, -Infinity) * 1.03;
+  const span = hi - lo || 1;
+  const X = (t: number) => ((t - from) / windowMs) * (W - R);
+  const Y = (v: number) => 12 + (1 - (v - lo) / span) * (H - 30);
+  // Spread end labels so they do not overlap.
+  const ends = lines.map((l) => ({ id: l.id, y: Y(l.pts[l.pts.length - 1]?.v ?? lo) })).sort((a, b) => a.y - b.y);
+  for (let i = 1; i < ends.length; i++) ends[i].y = Math.max(ends[i].y, ends[i - 1].y + 22);
+  const labelY = Object.fromEntries(ends.map((e) => [e.id, Math.min(e.y, H - 10)]));
+  return (
+    <div ref={box} className={cx("relative w-full", className)}>
+    <svg width={W} height={H} className="absolute inset-0" role="img" aria-label="En değerli oyuncuların fiyat grafiği">
+      {[0.25, 0.5, 0.75].map((f) => (
+        <line key={f} x1="0" x2={W - R} y1={12 + f * (H - 30)} y2={12 + f * (H - 30)} stroke="#ffffff10" strokeDasharray="3 5" />
+      ))}
+      {[5, 4, 3, 2, 1].map((m) => (
+        <text key={m} x={Math.max(14, X(now - m * 60_000))} y={H - 2} fontSize="11" fill="#8a99ad" textAnchor="middle">
+          -{m} dk
+        </text>
+      ))}
+      {lines.map((l) => {
+        if (l.pts.length < 2) return null;
+        const d = l.pts.map((p, i) => `${i ? "L" : "M"}${X(p.t).toFixed(1)} ${Y(p.v).toFixed(1)}`).join("");
+        const end = l.pts[l.pts.length - 1];
+        return (
+          <g key={l.id}>
+            <path d={d} fill="none" stroke={l.color} strokeOpacity="0.25" strokeWidth="7" strokeLinejoin="round" />
+            <path d={d} fill="none" stroke={l.color} strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
+            <circle cx={X(end.t)} cy={Y(end.v)} r="7" fill={l.color} opacity="0.25">
+              <animate attributeName="r" values="4;10;4" dur="1.8s" repeatCount="indefinite" />
+            </circle>
+            <circle cx={X(end.t)} cy={Y(end.v)} r="4" fill={l.color} />
+            <line x1={X(end.t) + 6} x2={W - R + 10} y1={Y(end.v)} y2={labelY[l.id]} stroke={l.color} strokeOpacity="0.4" />
+            <text x={W - R + 14} y={labelY[l.id] + 4} fontSize="13" fontWeight="700" fill="#eef2f7" lang="en">
+              {l.name.split(" ").slice(-1)[0].slice(0, 10)}
+            </text>
+            <text x={W - 2} y={labelY[l.id] + 4} fontSize="13" fontWeight="700" fill={l.color} textAnchor="end">
+              {end.v.toFixed(4)}
+            </text>
+          </g>
+        );
+      })}
+    </svg>
+    </div>
+  );
+}

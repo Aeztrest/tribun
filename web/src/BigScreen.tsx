@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { KIND_TR, mon, short } from "./chain";
 import { useStore, type ChainEvent, type Store } from "./store";
 import { changePct } from "./ui";
-import { countEvents, CountUp, EventChips, Flash, Jersey, Pitch, Qr, Scorebug, Spark } from "./components";
+import { countEvents, CountUp, EventChips, Flash, Jersey, Pitch, PriceRace, Qr, RACE_COLORS, Scorebug, Spark } from "./components";
 import { cardFx, enableSound, goalFx, isSoundOn } from "./fx";
 import { Badge, Button, Card, CardHeader, Change, cx, LiveDot } from "./ui/kit";
 
@@ -36,10 +36,8 @@ export function BigScreen({ store }: { store: Store }) {
     if (age >= 0 && age < WINDOW) buckets[WINDOW - 1 - age][t.bot ? "bot" : "human"]++;
   }
   const tps = buckets.slice(-5).reduce((a, b) => a + b.bot + b.human, 0) / 5;
-  const peak = Math.max(4, ...buckets.map((b) => b.bot + b.human));
   const humans = new Set(s.trades.filter((t) => !t.bot).map((t) => t.trader.toLowerCase())).size;
   const events = countEvents(s.server?.feed);
-  const goals = s.chainEvents.filter((e) => e.kind === "Goal" && now - e.t < WINDOW * 1000);
   const oracleMs = (s.server?.feed || []).map((f) => f.ms).filter((x): x is number => typeof x === "number");
   const medianMs = oracleMs.length ? [...oracleMs].sort((a, b) => a - b)[Math.floor(oracleMs.length / 2)] : null;
   const paid = s.chainEvents.reduce((a, e) => a + e.dividend, 0n);
@@ -74,6 +72,11 @@ export function BigScreen({ store }: { store: Store }) {
 
   return (
     <div className="relative flex h-dvh flex-col gap-4 overflow-hidden p-5 pb-0">
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0 -z-10"
+        style={{ background: `radial-gradient(60% 50% at 0% 0%, ${match.home.color}26, transparent 70%), radial-gradient(60% 50% at 100% 0%, ${match.away.color}33, transparent 70%)` }}
+      />
       {/* Header */}
       <header className="grid grid-cols-[1fr_auto_1fr] items-center gap-6">
         <div className="flex items-center gap-3">
@@ -124,7 +127,7 @@ export function BigScreen({ store }: { store: Store }) {
               <Pitch store={store} />
             </div>
           </Card>
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)] gap-4">
             <Card className="overflow-hidden">
               <CardHeader
                 title={
@@ -152,37 +155,20 @@ export function BigScreen({ store }: { store: Store }) {
             </Card>
             <Card className="flex flex-col overflow-hidden">
               <CardHeader
-                title="İşlem hacmi"
-                sub={`Saniye başına işlem · son 60 sn · toplam ${s.trades.length.toLocaleString("tr-TR")} işlem`}
+                title="Fiyat yarışı"
+                sub="En değerli 5 oyuncu · son 5 dk"
                 right={
-                  <div className="flex gap-3 whitespace-nowrap text-[11px] text-zinc-400">
-                    <span className="flex items-center gap-1.5">
-                      <span className="size-2 rounded-sm bg-up" />
-                      kullanıcı · {humans}
-                    </span>
-                    <span className="flex items-center gap-1.5">
-                      <span className="size-2 rounded-sm bg-accent/50" />
-                      bot
-                    </span>
-                  </div>
+                  <span className="whitespace-nowrap text-[11px] text-zinc-400">
+                    {s.trades.length.toLocaleString("tr-TR")} işlem · {humans} kişi
+                  </span>
                 }
               />
-              <svg viewBox="0 0 600 120" preserveAspectRatio="none" className="h-full min-h-[110px] w-full flex-1 px-3 py-2">
-                {buckets.map((b, i) => {
-                  const hb = (b.bot / peak) * 110;
-                  const hh = (b.human / peak) * 110;
-                  return (
-                    <g key={i}>
-                      <rect x={i * 10 + 1} y={120 - hb} width="8" height={hb} fill="#2563eb80" rx="1.5" />
-                      <rect x={i * 10 + 1} y={120 - hb - hh} width="8" height={hh} fill="#3db468" rx="1.5" />
-                    </g>
-                  );
-                })}
-                {goals.map((g) => {
-                  const x = 600 - ((now - g.t) / 1000) * 10;
-                  return <line key={g.key} x1={x} x2={x} y1="0" y2="120" stroke="#fbbf24" strokeWidth="2" strokeDasharray="4 4" />;
-                })}
-              </svg>
+              <div className="flex min-h-[150px] flex-1 px-4 py-2">
+                <PriceRace
+                  className="h-full"
+                  series={board.slice(0, 5).map((b, i) => ({ id: b.p.id, name: b.p.name, color: RACE_COLORS[i], history: s.players[b.p.id]?.history ?? [] }))}
+                />
+              </div>
             </Card>
           </div>
         </div>

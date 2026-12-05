@@ -242,31 +242,49 @@ function Market({
 
   return (
     <>
-      <Card className="overflow-hidden">
-        <div className="flex items-center gap-3 p-3">
-          <div className="hidden size-11 shrink-0 grid-cols-2 min-[380px]:grid overflow-hidden rounded-lg">
-            <span style={{ background: match.home.color }} />
-            <span style={{ background: match.away.color }} />
+      <Card className="relative overflow-hidden">
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0"
+          style={{ background: `radial-gradient(120% 90% at 0% 0%, ${match.home.color}40, transparent 55%), radial-gradient(120% 90% at 100% 0%, ${match.away.color}55, transparent 55%)` }}
+        />
+        <div className="relative p-4 pb-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="truncate text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-300">{match.title}</span>
+            {s.server?.status === "live" ? (
+              <Badge tone="live">
+                <LiveDot /> Canlı
+              </Badge>
+            ) : (
+              <Badge>{{ pre: "Başlamadı", paused: "Durdu", ended: "Bitti", live: "" }[s.server?.status ?? "pre"]}</Badge>
+            )}
           </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <span className="truncate text-[15px] font-semibold">{match.title}</span>
-              {s.server?.status === "live" && (
-                <Badge tone="live">
-                  <LiveDot /> Canlı
-                </Badge>
-              )}
-            </div>
-            <div className="mt-0.5 whitespace-nowrap text-xs text-ink-2">
-              {mon(total, 2)} MON hacim · {match.players.length} oyuncu
-            </div>
+          <div className="mt-3 grid grid-cols-3 gap-2">
+            {(
+              [
+                ["Hacim", <CountUp value={n(total)} digits={2} />, "MON"],
+                ["Ödül havuzu", <CountUp value={n(s.pool ?? 0n)} digits={2} />, "MON"],
+                ["İşlem", s.trades.length.toLocaleString("tr-TR"), "zincirde"],
+              ] as [string, React.ReactNode, string][]
+            ).map(([k, v, u], i) => (
+              <div key={k} className="rounded-lg bg-black/25 px-2.5 py-2 ring-1 ring-inset ring-white/10 backdrop-blur">
+                <div className="text-[10px] font-medium uppercase tracking-wider text-zinc-300">{k}</div>
+                <div className={cx("mt-0.5 whitespace-nowrap text-lg font-bold tabular-nums leading-tight", i === 1 && "text-gold")}>{v}</div>
+                <div className="text-[10px] text-zinc-400">{u}</div>
+              </div>
+            ))}
           </div>
-          <Button size="sm" variant="ghost" onClick={() => setShowPitch((v) => !v)}>
-            {showPitch ? "Gizle" : "Saha"}
-          </Button>
         </div>
+        <button
+          className="relative flex w-full items-center justify-between border-t border-white/10 px-4 py-2 text-xs font-semibold text-zinc-300 hover:text-white"
+          onClick={() => setShowPitch((v) => !v)}
+          aria-expanded={showPitch}
+        >
+          <span>Canlı saha</span>
+          <span>{showPitch ? "Gizle ▴" : "Göster ▾"}</span>
+        </button>
         {showPitch && (
-          <div className="px-2 pb-2">
+          <div className="relative px-2 pb-2">
             <Pitch store={store} />
             {match.credit && <div className="mt-1.5 text-right text-[10px] text-ink-2">{match.credit}</div>}
           </div>
@@ -304,6 +322,8 @@ function Market({
         )}
       </Card>
 
+      <Movers store={store} onOpen={onOpen} />
+
       <Tabs
         value={filter}
         onChange={setFilter}
@@ -322,7 +342,11 @@ function Market({
           const held = s.balances[p.id] || 0n;
           const hot = (heat[p.id] || 0) >= 4;
           return (
-            <Card key={p.id} className={cx("p-3 transition hover:border-[#3a4a60]", !live && "bg-surface/50")}>
+            <Card
+              key={p.id}
+              className={cx("relative overflow-hidden p-3 transition hover:border-[#3a4a60]", !live && "bg-surface/50", hot && "border-gold/50 shadow-[0_0_24px_-8px] shadow-gold/50")}
+            >
+              <span aria-hidden className="absolute inset-y-0 left-0 w-1" style={{ background: match[p.team].color, opacity: live ? 1 : 0.35 }} />
               <button className="flex w-full items-center gap-3 text-left" onClick={() => onOpen(p, "buy")}>
                 <span className={cx(!live && "opacity-40")}>
                   <Jersey player={p} match={match} size={40} />
@@ -336,11 +360,18 @@ function Market({
                   </div>
                   <div className="mt-0.5 flex items-center gap-2 text-xs text-ink-2">
                     <span className="truncate">
-                      {p.pos} · {match[p.team].short} · {live ? "sahada" : "yedek"}
+                      {p.pos} · {match[p.team].short}{live ? "" : " · yedek"}
                     </span>
                     <EventChips c={events[p.id]} />
                   </div>
                 </div>
+                <Spark
+                  points={st.history.slice(-40).map((h) => Number(h.price))}
+                  color={pct >= 0 ? "#3db468" : "#f26d70"}
+                  w={56}
+                  h={30}
+                  className="hidden min-[360px]:block"
+                />
                 <div className="text-right">
                   <Flash value={st.price} className="block text-xl font-bold leading-tight">
                     {mon(st.price, 4)}
@@ -367,6 +398,54 @@ function Market({
       </div>
       <HowItWorks store={store} />
     </>
+  );
+}
+
+/** Biggest 3-minute movers, as a sideways strip of mini market cards. */
+function Movers({ store, onOpen }: { store: Store; onOpen: (p: Player, side: Side) => void }) {
+  const { match } = store.ctx.config;
+  const players = useStore(store, (x) => x.players);
+  const top = match.players
+    .map((p) => ({ p, st: players[p.id] }))
+    .filter((x) => x.st && changePct(x.st) !== 0)
+    .sort((a, b) => Math.abs(changePct(b.st)) - Math.abs(changePct(a.st)))
+    .slice(0, 6);
+  if (!top.length) return null;
+  return (
+    <section aria-label="Yükselenler ve düşenler">
+      <div className="mb-2 flex items-baseline justify-between px-1">
+        <h2 className="text-sm font-bold">Hareketliler</h2>
+        <span className="text-[11px] text-ink-2">son 3 dk</span>
+      </div>
+      <div className="-mx-3 flex snap-x gap-2 overflow-x-auto px-3 pb-1 [scrollbar-width:none]">
+        {top.map(({ p, st }) => {
+          const pct = changePct(st);
+          const up = pct >= 0;
+          return (
+            <button
+              key={p.id}
+              onClick={() => onOpen(p, "buy")}
+              className={cx(
+                "w-[136px] shrink-0 snap-start rounded-xl border bg-surface p-2.5 text-left transition hover:brightness-110",
+                up ? "border-up/30 bg-gradient-to-b from-up/10 to-surface" : "border-down/30 bg-gradient-to-b from-down/10 to-surface",
+              )}
+            >
+              <div className="flex items-center gap-1.5">
+                <Jersey player={p} match={match} size={22} />
+                <span className="truncate text-xs font-semibold" lang="en">
+                  {p.name.split(" ").slice(-1)[0]}
+                </span>
+              </div>
+              <Spark points={st.history.slice(-30).map((h) => Number(h.price))} color={up ? "#3db468" : "#f26d70"} w={112} h={30} className="mt-1.5" />
+              <div className="mt-1 flex items-baseline justify-between">
+                <span className="text-sm font-bold tabular-nums">{mon(st.price, 4)}</span>
+                <Change pct={pct} className="text-[11px]" />
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    </section>
   );
 }
 
