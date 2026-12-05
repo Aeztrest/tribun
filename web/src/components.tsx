@@ -348,7 +348,7 @@ export function EventChips({ c, className }: { c?: EventCounts[number]; classNam
     ["kurtarış", c.Save, "text-sky-300"],
   ];
   return (
-    <span className={cx("inline-flex items-center gap-1.5 text-[11px] font-semibold", className)}>
+    <span className={cx("inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[11px] font-semibold", className)}>
       {parts
         .filter(([, v]) => v)
         .map(([label, v, color]) => (

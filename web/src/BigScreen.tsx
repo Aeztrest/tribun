@@ -80,22 +80,22 @@ export function BigScreen({ store }: { store: Store }) {
           <div className="flex size-11 items-center justify-center rounded-lg bg-accent text-lg font-black text-white">T</div>
           <div>
             <div className="text-2xl font-black tracking-tight">Tribün</div>
-            <div className="text-xs font-medium text-ink-2">Canlı maç borsası · Monad</div>
+            <div className="hidden whitespace-nowrap text-xs font-medium text-ink-2 2xl:block">Canlı maç borsası · Monad</div>
           </div>
         </div>
-        <div className="w-[520px]">
+        <div className="w-[380px] 2xl:w-[520px]">
           <Scorebug match={match} server={s.server} store={store} size="lg" />
         </div>
         <div className="flex items-center justify-end gap-2">
           {(
             [
               ["İşlem / sn", tps.toFixed(1), "text-up"],
-              ["Oracle onayı", medianMs !== null ? `${medianMs} ms` : "–", ""],
-              ["Katılımcı", String(humans), ""],
+              ["Oracle onayı", medianMs !== null ? `${medianMs} ms` : "–", "", "hidden xl:block"],
+              ["Katılımcı", String(humans), "", "hidden xl:block"],
               ["Ödül havuzu", <><CountUp value={n(s.pool ?? 0n)} digits={2} /> MON</>, "text-gold"],
-            ] as [string, React.ReactNode, string][]
-          ).map(([k, v, c]) => (
-            <div key={k} className="min-w-[116px] rounded-xl border border-line bg-surface px-3.5 py-2">
+            ] as [string, React.ReactNode, string, string?][]
+          ).map(([k, v, c, show]) => (
+            <div key={k} className={cx(show, "min-w-[92px] rounded-xl border border-line bg-surface px-3 py-2 2xl:min-w-[116px] 2xl:px-3.5")}>
               <div className="whitespace-nowrap text-[10px] font-semibold uppercase tracking-wider text-ink-2">{k}</div>
               <div className={cx("whitespace-nowrap text-xl font-bold tabular-nums", c)}>{v}</div>
             </div>
@@ -155,7 +155,7 @@ export function BigScreen({ store }: { store: Store }) {
                 title="İşlem hacmi"
                 sub={`Saniye başına işlem · son 60 sn · toplam ${s.trades.length.toLocaleString("tr-TR")} işlem`}
                 right={
-                  <div className="flex gap-3 text-[11px] text-zinc-400">
+                  <div className="flex gap-3 whitespace-nowrap text-[11px] text-zinc-400">
                     <span className="flex items-center gap-1.5">
                       <span className="size-2 rounded-sm bg-up" />
                       kullanıcı · {humans}
@@ -173,7 +173,7 @@ export function BigScreen({ store }: { store: Store }) {
                   const hh = (b.human / peak) * 110;
                   return (
                     <g key={i}>
-                      <rect x={i * 10 + 1} y={120 - hb} width="8" height={hb} fill="#2f6bff80" rx="1.5" />
+                      <rect x={i * 10 + 1} y={120 - hb} width="8" height={hb} fill="#2563eb80" rx="1.5" />
                       <rect x={i * 10 + 1} y={120 - hb - hh} width="8" height={hh} fill="#3db468" rx="1.5" />
                     </g>
                   );
@@ -199,7 +199,7 @@ export function BigScreen({ store }: { store: Store }) {
                 return (
                   <div
                     key={p.id}
-                    className="absolute inset-x-0 grid h-[46px] grid-cols-[24px_32px_1fr_64px_84px_68px] items-center gap-3 rounded-xl px-3 transition-transform duration-700 ease-[cubic-bezier(.3,1.2,.4,1)] odd:bg-white/[0.025]"
+                    className="absolute inset-x-0 grid h-[46px] grid-cols-[24px_32px_1fr_84px_68px] 2xl:grid-cols-[24px_32px_1fr_64px_84px_68px] items-center gap-3 rounded-xl px-3 transition-transform duration-700 ease-[cubic-bezier(.3,1.2,.4,1)] odd:bg-white/[0.025]"
                     style={{ transform: `translateY(${r * ROW}px)` }}
                   >
                     <span className="text-center text-sm font-bold tabular-nums text-ink-2">{r + 1}</span>
@@ -212,15 +212,15 @@ export function BigScreen({ store }: { store: Store }) {
                         <EventChips c={events[p.id]} />
                       </span>
                       <span className="mt-1 flex items-center gap-2">
-                        <span className="h-1 w-24 overflow-hidden rounded-full bg-surface-2">
+                        <span className="h-1 w-16 shrink-0 overflow-hidden rounded-full bg-surface-2 2xl:w-24">
                           <span className="block h-full rounded-full bg-accent transition-[width] duration-700" style={{ width: `${Math.min(100, (capOf(p.id) / totalCap) * 400)}%` }} />
                         </span>
-                        <span className="text-[11px] text-ink-2">
-                          {((capOf(p.id) / totalCap) * 100).toFixed(1)}% · {match[p.team].short} · {st.supply.toString()} hisse
+                        <span className="truncate whitespace-nowrap text-[11px] text-ink-2">
+                          {((capOf(p.id) / totalCap) * 100).toFixed(1)}% pay · {st.supply.toString()} hisse
                         </span>
                       </span>
                     </span>
-                    <Spark points={st.history.map((h) => Number(h.price))} color={pct >= 0 ? "#3db468" : "#e5484d"} w={64} h={24} fill={false} />
+                    <Spark points={st.history.map((h) => Number(h.price))} color={pct >= 0 ? "#3db468" : "#f26d70"} w={64} h={24} fill={false} className="hidden 2xl:block" />
                     <Flash value={st.price} className="text-right text-lg font-bold">
                       {mon(st.price, 4)}
                     </Flash>
@@ -247,17 +247,17 @@ export function BigScreen({ store }: { store: Store }) {
                   <li key={a} className="flex gap-2.5">
                     <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-accent text-[11px] font-bold text-white">{i + 1}</span>
                     <span className="min-w-0 truncate">
-                      <b className="font-semibold">{a}</b> <span className="text-ink-2">· {b}</span>
+                      <b className="font-semibold">{a}</b> <span className="hidden text-ink-2 2xl:inline">· {b}</span>
                     </span>
                   </li>
                 ))}
               </ol>
-              <div className="mt-3 flex items-center justify-between text-xs">
+              <div className="mt-3 flex items-end justify-between gap-3 text-xs">
                 <span>
-                  <span className="text-ink-2">Dağıtılan temettü </span>
+                  <span className="whitespace-nowrap text-ink-2">Dağıtılan temettü </span>
                   <span className="font-semibold text-gold">{mon(paid, 3)} MON</span>
                 </span>
-                {match.credit && <span className="text-zinc-600">{match.credit}</span>}
+                {match.credit && <span className="text-right text-ink-2">{match.credit}</span>}
               </div>
             </div>
           </Card>

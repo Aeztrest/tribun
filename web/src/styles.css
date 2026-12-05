@@ -9,11 +9,11 @@
   --color-surface-2: #243041;
   --color-line: #2c3848;
   --color-ink-2: #8a99ad;
-  --color-accent: #2f6bff;
-  --color-accent-strong: #2359e0;
+  --color-accent: #2563eb;
+  --color-accent-strong: #1d4fd8;
   --color-monad: #836ef9;
   --color-up: #3db468;
-  --color-down: #e5484d;
+  --color-down: #f26d70;
   --color-gold: #f5b83d;
 
   --animate-sheet-up: sheet-up 0.28s cubic-bezier(0.2, 0.9, 0.3, 1);
@@ -30,7 +30,7 @@
   @keyframes slam { from { opacity: 0; transform: scale(1.8); } }
   @keyframes row-in { from { opacity: 0; transform: translateX(-16px); } }
   @keyframes ticker { to { transform: translateX(-50%); } }
-  @keyframes live { 0% { box-shadow: 0 0 0 0 #e5484d99; } 70%, 100% { box-shadow: 0 0 0 6px #e5484d00; } }
+  @keyframes live { 0% { box-shadow: 0 0 0 0 #f26d7099; } 70%, 100% { box-shadow: 0 0 0 6px #f26d7000; } }
 }
 
 @layer base {
@@ -38,11 +38,12 @@
   body { font-family: var(--font-sans); font-feature-settings: "tnum" 1, "cv11" 1; }
   button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
   button:disabled { cursor: default; }
+  :focus-visible { outline: 2px solid #60a5fa; outline-offset: 2px; }
 }
 
 /* Price flash on change */
 .flash-up { color: var(--color-up); text-shadow: 0 0 12px #3db46888; }
-.flash-down { color: var(--color-down); text-shadow: 0 0 12px #e5484d88; }
+.flash-down { color: var(--color-down); text-shadow: 0 0 12px #f26d7088; }
 .flash { transition: color 0.6s, text-shadow 0.6s; }
 
 @media (prefers-reduced-motion: reduce) {

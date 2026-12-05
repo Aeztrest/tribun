@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { useEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 
 // Small component kit on Tailwind: every screen is built from these so spacing, radii,
 // colours and states stay consistent.
@@ -134,11 +134,42 @@ export function Stat({ label, value, sub, className }: { label: ReactNode; value
   );
 }
 
-export function Sheet({ onClose, children, accent }: { onClose: () => void; children: ReactNode; accent?: string }) {
+export function Sheet({ onClose, children, accent, label }: { onClose: () => void; children: ReactNode; accent?: string; label: string }) {
+  const panel = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const back = document.activeElement as HTMLElement | null;
+    panel.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close.current();
+      if (e.key !== "Tab" || !panel.current) return;
+      const f = [...panel.current.querySelectorAll<HTMLElement>("button:not(:disabled),a,input")];
+      if (!f.length) return;
+      const first = f[0], last = f[f.length - 1];
+      if (e.shiftKey && (document.activeElement === first || document.activeElement === panel.current)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      back?.focus?.();
+    };
+  }, []);
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-sm animate-fade-in" onClick={onClose}>
       <div
-        className="w-full max-w-md rounded-t-2xl border-t border-line bg-surface px-4 pb-[calc(20px+env(safe-area-inset-bottom))] pt-2 shadow-2xl animate-sheet-up"
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-label={label}
+        tabIndex={-1}
+        className="w-full max-w-md rounded-t-2xl outline-none border-t border-line bg-surface px-4 pb-[calc(20px+env(safe-area-inset-bottom))] pt-2 shadow-2xl animate-sheet-up"
         style={accent ? { boxShadow: `0 -1px 0 ${accent}` } : undefined}
         onClick={(e) => e.stopPropagation()}
       >

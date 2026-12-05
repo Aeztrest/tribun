@@ -19,6 +19,20 @@ export function Phone({ store }: { store: Store }) {
   const s = useStore(store, (x) => x);
   const [tab, setTab] = useState<Tab>("market");
   const [open, setOpen] = useState<{ p: Player; side: Side } | null>(null);
+  // The trade sheet takes a history entry, so the phone's back button closes it instead of leaving.
+  const openSheet = (p: Player, side: Side) => {
+    if (!history.state?.sheet) history.pushState({ sheet: true }, "");
+    setOpen({ p, side });
+  };
+  const closeSheet = () => {
+    if (history.state?.sheet) history.back();
+    else setOpen(null);
+  };
+  useEffect(() => {
+    const onPop = () => setOpen(null);
+    addEventListener("popstate", onPop);
+    return () => removeEventListener("popstate", onPop);
+  }, []);
   const [busy, setBusy] = useState<string | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   const [onboarded, setOnboarded] = useState(() => localStorage.getItem("tribun.onboarded") === "1");
@@ -127,11 +141,11 @@ export function Phone({ store }: { store: Store }) {
             holdingsValue={holdingsValue}
             onFund={fund}
             onClaim={claim}
-            onOpen={(p, side) => setOpen({ p, side })}
+            onOpen={openSheet}
           />
         )}
         {tab === "portfolio" && (
-          <Portfolio store={store} busy={busy} holdingsValue={holdingsValue} totalClaimable={totalClaimable} onClaim={claim} onOpen={(p) => setOpen({ p, side: "sell" })} />
+          <Portfolio store={store} busy={busy} holdingsValue={holdingsValue} totalClaimable={totalClaimable} onClaim={claim} onOpen={(p) => openSheet(p, "sell")} />
         )}
         {tab === "feed" && <Feed store={store} />}
       </main>
@@ -160,11 +174,13 @@ export function Phone({ store }: { store: Store }) {
         </div>
       </nav>
 
-      {open && <TradeSheet key={`${open.p.id}-${open.side}`} store={store} player={open.p} side={open.side} busy={busy !== null} onClose={() => setOpen(null)} onTrade={trade} />}
+      {open && <TradeSheet key={`${open.p.id}-${open.side}`} store={store} player={open.p} side={open.side} busy={busy !== null} onClose={closeSheet} onTrade={trade} />}
       {s.moment && <Moment store={store} onBuy={(p) => trade(p, 5, true)} />}
       {toast && (
-        <div className="fixed inset-x-3 bottom-24 z-[60] mx-auto flex max-w-md animate-pop-in items-center gap-3 rounded-xl border border-line bg-surface-2/95 px-4 py-3 text-sm shadow-2xl backdrop-blur">
-          <span className={cx("size-2 shrink-0 rounded-full", toast.tone === "ok" ? "bg-up" : "bg-down")} />
+        <div role={toast.tone === "err" ? "alert" : "status"} className="fixed inset-x-3 bottom-24 z-[60] mx-auto flex max-w-md animate-pop-in items-center gap-3 rounded-xl border border-line bg-surface-2/95 px-4 py-3 text-sm shadow-2xl backdrop-blur">
+          <span aria-hidden className={cx("flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-black text-white", toast.tone === "ok" ? "bg-up" : "bg-down")}>
+            {toast.tone === "ok" ? "✓" : "!"}
+          </span>
           <span className="flex-1 font-medium">{toast.text}</span>
           {toast.ms !== undefined && <Badge tone="up">{toast.ms} ms</Badge>}
         </div>
@@ -228,7 +244,7 @@ function Market({
     <>
       <Card className="overflow-hidden">
         <div className="flex items-center gap-3 p-3">
-          <div className="grid size-11 shrink-0 grid-cols-2 overflow-hidden rounded-lg">
+          <div className="hidden size-11 shrink-0 grid-cols-2 min-[380px]:grid overflow-hidden rounded-lg">
             <span style={{ background: match.home.color }} />
             <span style={{ background: match.away.color }} />
           </div>
@@ -260,7 +276,7 @@ function Market({
       <Card className="flex items-center gap-3 p-3">
         <div className="flex-1">
           <div className="text-xs text-ink-2">Bakiye</div>
-          <div className="text-lg font-semibold tabular-nums">
+          <div className="whitespace-nowrap text-lg font-semibold tabular-nums">
             <CountUp value={n(s.monBalance ?? 0n)} digits={3} /> <span className="text-xs text-ink-2">MON</span>
           </div>
         </div>
@@ -306,9 +322,11 @@ function Market({
           const held = s.balances[p.id] || 0n;
           const hot = (heat[p.id] || 0) >= 4;
           return (
-            <Card key={p.id} className={cx("p-3 transition hover:border-[#3a4a60]", !live && "opacity-60")}>
+            <Card key={p.id} className={cx("p-3 transition hover:border-[#3a4a60]", !live && "bg-surface/50")}>
               <button className="flex w-full items-center gap-3 text-left" onClick={() => onOpen(p, "buy")}>
-                <Jersey player={p} match={match} size={40} />
+                <span className={cx(!live && "opacity-40")}>
+                  <Jersey player={p} match={match} size={40} />
+                </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
                     <span className="truncate text-[15px] font-semibold" lang="en">
@@ -317,7 +335,7 @@ function Market({
                     {hot && <Badge tone="gold">Sıcak</Badge>}
                   </div>
                   <div className="mt-0.5 flex items-center gap-2 text-xs text-ink-2">
-                    <span>
+                    <span className="truncate">
                       {p.pos} · {match[p.team].short} · {live ? "sahada" : "yedek"}
                     </span>
                     <EventChips c={events[p.id]} />
@@ -567,7 +585,7 @@ function Onboarding({ store, busy, onStart }: { store: Store; busy: boolean; onS
   ];
   return (
     <div className="fixed inset-0 z-[100] overflow-y-auto bg-page">
-      <div className="pointer-events-none absolute inset-x-0 top-0 h-80 bg-[radial-gradient(60%_100%_at_50%_0%,#2f6bff44,transparent)]" />
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-80 bg-[radial-gradient(60%_100%_at_50%_0%,#2563eb44,transparent)]" />
       <div className="relative mx-auto flex min-h-dvh max-w-md flex-col px-6 pb-8 pt-14">
         <Badge tone="monad" className="self-start">
           Monad Testnet · canlı demo
@@ -668,7 +686,7 @@ function TradeSheet({
   const add = (v: number) => setAmount((a) => Math.max(1, a + v));
 
   return (
-    <Sheet onClose={onClose} accent={color}>
+    <Sheet onClose={onClose} accent={color} label={`${player.name} al / sat`}>
       <div className="flex items-center gap-3">
         <Jersey player={player} match={match} size={44} />
         <div className="min-w-0 flex-1">
@@ -705,7 +723,7 @@ function TradeSheet({
         </div>
       </div>
       <div className="mt-2">
-        <Spark points={pts.length ? pts : [Number(st.price)]} color={pct >= 0 ? "#3db468" : "#e5484d"} w={360} h={88} className="h-[88px] w-full" />
+        <Spark points={pts.length ? pts : [Number(st.price)]} color={pct >= 0 ? "#3db468" : "#f26d70"} w={360} h={88} className="h-[88px] w-full" />
       </div>
 
       <Tabs
@@ -723,14 +741,14 @@ function TradeSheet({
 
       <div className="mt-3 flex items-center gap-2">
         <div className="flex flex-1 items-center rounded-lg border border-line bg-page">
-          <button className="h-11 w-11 text-xl text-ink-2 hover:text-white" onClick={() => add(-1)}>
+          <button aria-label="Bir hisse azalt" className="h-11 w-11 text-xl text-ink-2 hover:text-white" onClick={() => add(-1)}>
             −
           </button>
           <div className="flex-1 text-center">
             <div className="text-xl font-bold tabular-nums">{isBuy ? amount : Number(qty)}</div>
             <div className="-mt-0.5 text-[10px] text-ink-2">hisse</div>
           </div>
-          <button className="h-11 w-11 text-xl text-ink-2 hover:text-white" onClick={() => add(1)}>
+          <button aria-label="Bir hisse artır" className="h-11 w-11 text-xl text-ink-2 hover:text-white" onClick={() => add(1)}>
             +
           </button>
         </div>
