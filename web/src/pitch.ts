@@ -26,6 +26,7 @@ const BASE: Pt[] = [
 ];
 
 export function shirtNumber(p: Player, match: MatchData) {
+  if (p.number) return p.number;
   const idx = match.players.filter((q) => q.team === p.team).findIndex((q) => q.id === p.id);
   return SHIRT[idx] ?? idx + 1;
 }
@@ -150,4 +151,88 @@ export function playersAt(t: number, match: MatchData, ball: Pt): { p: Player; x
 export function liveClock(base: { clock: number; at: number; speed: number; live: boolean }, now: number) {
   if (!base.live) return base.clock;
   return base.clock + ((now - base.at) / 1000) * base.speed;
+}
+
+// ---- Real match replay -------------------------------------------------------------------
+// A track (from tools/import_statsbomb.py) holds where the ball and each player were at every
+// recorded event. Between events the ball is interpolated; a player follows their own recorded
+// touches when there are some nearby and otherwise drifts back to their formation slot.
+
+export type Track = {
+  ball: [number, number, number, number][]; // t, x, y, player on the ball (0: none)
+  men: Record<string, [number, number, number][]>; // per player: t, x, y
+  slots: Record<string, [number, number, number, number][]>; // per player: from, to, x, y
+};
+
+export const eventAt = (e: { at?: number; minute: number }) => e.at ?? e.minute * 60;
+export const matchEnd = (m: MatchData) => m.duration ?? 94 * 60;
+
+/** Replay timeline seconds to the broadcast clock in seconds (extra time starts at 90:00). */
+export function displayClock(t: number, m: MatchData) {
+  const ps = m.periods ?? [{ start: 0, minute: 0 }];
+  let p = ps[0];
+  for (const x of ps) if (t >= x.start) p = x;
+  return p.minute * 60 + (t - p.start);
+}
+
+function lastAtOrBefore<T extends number[]>(arr: T[], t: number) {
+  let lo = 0;
+  let hi = arr.length - 1;
+  let ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (arr[mid][0] <= t) {
+      ans = mid;
+      lo = mid + 1;
+    } else hi = mid - 1;
+  }
+  return ans;
+}
+
+export function trackBall(tr: Track, t: number): Pt & { holder: number } {
+  const b = tr.ball;
+  const i = lastAtOrBefore(b, t);
+  if (i < 0) return { x: W / 2, y: H / 2, holder: 0 };
+  if (i >= b.length - 1) return { x: b[i][1], y: b[i][2], holder: 0 };
+  const a = b[i];
+  const c = b[i + 1];
+  const gap = c[0] - a[0];
+  // Long gaps (a stoppage) keep the ball still until the last moment before the next touch.
+  const u = gap <= 0 ? 1 : gap > 3 ? clamp((t - (c[0] - 1.5)) / 1.5, 0, 1) : (t - a[0]) / gap;
+  return { x: lerp(a[1], c[1], u), y: lerp(a[2], c[2], u), holder: a[3] };
+}
+
+export function trackMen(tr: Track, t: number, match: MatchData, ball: Pt) {
+  const out: { p: Player; x: number; y: number; num: number }[] = [];
+  for (const p of match.players) {
+    const span = tr.slots[p.id]?.find((s) => t >= s[0] && t < s[1]);
+    if (!span) continue; // on the bench, substituted off
+    const gk = p.pos === "GK";
+    const bx = span[2] + (ball.x - W / 2) * (gk ? 0.08 : 0.35);
+    const by = span[3] + (ball.y - H / 2) * (gk ? 0.2 : 0.25);
+    let x = bx;
+    let y = by;
+    const own = tr.men[p.id];
+    if (own?.length) {
+      const j = lastAtOrBefore(own, t);
+      const prev = j >= 0 ? own[j] : undefined;
+      const next = own[j + 1];
+      if (prev && next && next[0] - prev[0] < 12) {
+        const u = (t - prev[0]) / Math.max(0.1, next[0] - prev[0]);
+        x = lerp(prev[1], next[1], u);
+        y = lerp(prev[2], next[2], u);
+      } else {
+        const dp = prev ? t - prev[0] : Infinity;
+        const dn = next ? next[0] - t : Infinity;
+        const near = dp < dn ? prev! : next!;
+        const w = clamp(1 - Math.min(dp, dn) / 10, 0, 1);
+        x = lerp(bx, near[1], w);
+        y = lerp(by, near[2], w);
+      }
+    }
+    x += 0.6 * Math.sin(t / 3 + p.id);
+    y += 0.6 * Math.cos(t / 4 + p.id * 1.3);
+    out.push({ p, x: clamp(x, 0.5, W - 0.5), y: clamp(y, 0.5, H - 0.5), num: shirtNumber(p, match) });
+  }
+  return out;
 }

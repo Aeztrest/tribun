@@ -213,7 +213,7 @@ export function Phone({ store }: { store: Store }) {
       </div>
 
       <p className="foot-note">
-        {match.title}. Temettü, olayın zincire yazıldığı bloktan {snapshotDelay} blok (~{snapshotDelay * 0.4} sn) önceki
+        {match.title}{match.credit ? ` · ${match.credit}` : ""}. Temettü, olayın zincire yazıldığı bloktan {snapshotDelay} blok (~{snapshotDelay * 0.4} sn) önceki
         hissedarlara dağıtılır. Monad Testnet · testnet MON, gerçek para değil.
       </p>
 
@@ -302,7 +302,7 @@ function Sheet({
         <div className="sheet-head">
           <Jersey player={player} match={match} size={64} />
           <div>
-            <div className="sheet-name">{player.name}</div>
+            <div className="sheet-name" lang="en">{player.name}</div>
             <div className="sheet-sub">
               {player.pos} · {match[player.team].name}
             </div>
@@ -400,13 +400,16 @@ function Moment({ store, onBuy }: { store: Store; onBuy: (p: Player) => Promise<
       <div className="to-rays" />
       <div className="to-word">GOOOL!</div>
       <Jersey player={player} match={match} size={110} />
-      <div className="to-name">{player.name}</div>
+      <div className="to-name" lang="en">{player.name}</div>
       <div className="to-sub">
         {moment.feed.minute}' · {match[player.team].name}
       </div>
       <div className="to-panel">
         {!ev && <div className="pulse">Temettü zincire yazılıyor…</div>}
-        {ev && (
+        {ev && ev.dividend === 0n && (
+          <div className="to-late">Golden önce kimsenin {player.name} hissesi yoktu: ödül havuzu bir sonraki gole kaldı.</div>
+        )}
+        {ev && ev.dividend > 0n && (
           <>
             <div className="to-dist">
               Hissedarlara <b>{mon(ev.dividend, 4)} MON</b> dağıtıldı

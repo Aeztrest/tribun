@@ -16,6 +16,11 @@ import {
   walletFor,
   WRITE_RPCS,
   type MatchEventSpec,
+  displayClock,
+  eventAt,
+  MATCH,
+  MATCH_END,
+  track,
 } from "./config.js";
 import { send, waitBlocksAfter, write } from "./tx.js";
 import { Bots } from "./bots.js";
@@ -36,7 +41,6 @@ type FeedItem = MatchEventSpec & {
 
 type Status = "pre" | "live" | "paused" | "ended";
 
-const MATCH_END_MINUTE = 94;
 const oracle = walletFor(oracleAccount);
 const deployer = walletFor(deployerAccount);
 const market = deployment.address;
@@ -65,6 +69,30 @@ async function locateCurrentMatch() {
   state.matchId = id;
   const s = await chainStatus(id);
   state.status = s === 1 ? "pre" : s === 2 ? "paused" : "ended";
+}
+
+/** Registers any player of this replay the contract does not know yet (owner only). */
+async function ensurePlayers() {
+  const known = (await batchRead(match.players.map((p) => ({ functionName: "players", args: [BigInt(p.id)] })))) as [boolean, bigint, bigint][];
+  const missing = match.players.filter((_, i) => !known[i][0]);
+  if (!missing.length) return;
+  const teamName = (p: (typeof match.players)[number]) => match[p.team].name;
+  await write(deployer, {
+    address: market,
+    abi,
+    functionName: "registerPlayers",
+    args: [missing.map((p) => BigInt(p.id)), missing.map((p) => p.name), missing.map(teamName), missing.map((p) => p.pos)],
+  });
+  console.log(`registered ${missing.length} players for ${MATCH}`);
+}
+
+/** The current on-chain match must list this replay's players; otherwise open a new one. */
+async function ensureMatchHasPlayers() {
+  const ok = await publicClient.readContract({ address: market, abi, functionName: "inMatch", args: [BigInt(state.matchId), BigInt(match.players[0].id)] });
+  if (!ok) {
+    await newMatch();
+    console.log(`opened match ${state.matchId} for ${MATCH}`);
+  }
 }
 
 async function newMatch() {
@@ -126,19 +154,19 @@ async function postNext() {
 async function tick(dtSeconds: number) {
   if (state.status !== "live") return;
   state.clock += dtSeconds * state.speed;
-  if (!state.busy && state.nextIndex < match.events.length && match.events[state.nextIndex].minute * 60 <= state.clock) {
+  if (!state.busy && state.nextIndex < match.events.length && eventAt(match.events[state.nextIndex]) <= state.clock) {
     state.busy = true;
     try {
-      while (state.nextIndex < match.events.length && match.events[state.nextIndex].minute * 60 <= state.clock) {
+      while (state.nextIndex < match.events.length && eventAt(match.events[state.nextIndex]) <= state.clock) {
         await postNext();
       }
     } finally {
       state.busy = false;
     }
   }
-  if (!state.busy && state.nextIndex >= match.events.length && state.clock >= MATCH_END_MINUTE * 60) {
+  if (!state.busy && state.nextIndex >= match.events.length && state.clock >= MATCH_END) {
     state.status = "ended";
-    state.clock = MATCH_END_MINUTE * 60;
+    state.clock = MATCH_END;
     broadcast();
     try {
       await write(oracle, { address: market, abi, functionName: "setMatchStatus", args: [BigInt(state.matchId), 3] });
@@ -151,7 +179,7 @@ async function tick(dtSeconds: number) {
 function skipToNextGoal(leadRealSeconds = 20) {
   const next = match.events.slice(state.nextIndex).find((e) => e.kind === "Goal");
   if (!next) return;
-  state.clock = Math.max(state.clock, next.minute * 60 - leadRealSeconds * state.speed);
+  state.clock = Math.max(state.clock, eventAt(next) - leadRealSeconds * state.speed);
 }
 
 // ---- Faucet for the browser wallets ---------------------------------------------------
@@ -242,8 +270,8 @@ function snapshot() {
   const { busy, nextIndex, ...rest } = state;
   return {
     ...rest,
-    minute: Math.min(Math.floor(state.clock / 60), MATCH_END_MINUTE),
-    second: Math.floor(state.clock % 60),
+    minute: Math.floor(displayClock(state.clock) / 60),
+    second: Math.floor(displayClock(state.clock) % 60),
     nextEventMinute: match.events[nextIndex]?.minute ?? null,
     network: NETWORK,
   };
@@ -273,6 +301,7 @@ function publicConfig() {
     bots: bots.addresses(),
     oracle: oracleAccount.address,
     snapshotDelay: 25,
+    hasTrack: Boolean(track),
     adminLocked: Boolean(ADMIN_TOKEN),
   };
 }
@@ -295,6 +324,11 @@ const server = http.createServer(async (req, res) => {
     const url = (req.url || "/").replace(/^\/api/, "");
     if (req.method === "GET" && url === "/config") return reply(200, publicConfig());
     if (req.method === "GET" && url === "/state") return reply(200, snapshot());
+    if (req.method === "GET" && url === "/track") {
+      if (!track) return reply(404, { error: "no track" });
+      res.writeHead(200, { "content-type": "application/json", "cache-control": "public, max-age=3600" });
+      return res.end(track);
+    }
     if (req.method === "GET" && (url === "/" || url === "/health")) return reply(200, { ok: true, network: NETWORK, market });
     if (req.method === "POST" && url === "/rpc") return reply(200, await proxyRpc(await readBody(req)));
     if (req.method === "POST" && url === "/read") {
@@ -344,6 +378,8 @@ wss.on("connection", (ws) => {
 
 async function main() {
   await locateCurrentMatch();
+  await ensurePlayers();
+  await ensureMatchHasPlayers();
   await feed.start();
   await bots.init();
   server.listen(PORT, () => {

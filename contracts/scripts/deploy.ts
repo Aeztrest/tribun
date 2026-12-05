@@ -15,7 +15,7 @@ import { privateKeyToAccount } from "viem/accounts";
 const shared = path.join(__dirname, "..", "..", "shared");
 
 async function main() {
-  const match = JSON.parse(fs.readFileSync(path.join(shared, "match.json"), "utf8"));
+  const match = JSON.parse(fs.readFileSync(path.join(shared, "matches", "demo.json"), "utf8"));
   const wallets = await hre.viem.getWalletClients();
   const publicClient = await hre.viem.getPublicClient();
   const deployer = wallets[0];

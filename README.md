@@ -40,8 +40,28 @@ asist, kurtarış) havuzun bir kısmını o oyuncunun hisse sahiplerine anında 
 contracts/  TribunMarket.sol, testler (Hardhat), deploy script
 server/     maç tekrar motoru + oracle, simülasyon botları, testnet MON musluğu, WebSocket
 web/        telefon ekranı (#/), büyük ekran (#/big), demo kontrol (#/admin)
-shared/     match.json (kurgusal demo maçı), ABI, deployment adresleri
+shared/     matches/ (oynatılacak maçlar), tracks/ (saha konumları), ABI, deployment adresleri
+tools/      import_statsbomb.py: StatsBomb açık verisinden maç üretir
 ```
+
+## Gerçek maç: 2022 Dünya Kupası Finali
+
+Sunucu varsayılan olarak Arjantin 3-3 Fransa finalini oynatır (`MATCH=wc2022-final`;
+kurgusal maç için `MATCH=demo`). Goller, asistler, kartlar ve kurtarışlar gerçek dakikalarında
+zincire yazılır (Messi 23', Di María 36', Mbappé 80' ve 81', Messi 108', Mbappé 118'); maç
+uzatmalar dahil 141 dakika sürer ve penaltı sonucu tabelada gösterilir. Sahadaki top ve oyuncu
+konumları, maçın her olayının kayıtlı konumundan çizilir; oyuncu değişiklikleri gerçek
+dakikasında olur. Video kullanılmaz.
+
+Sunucu açılışta bu maçın oyuncularını kontrata kaydeder ve gerekirse yeni bir maç açar.
+Başka bir maç eklemek için:
+
+```bash
+python3 tools/import_statsbomb.py <match_id> <ad> <competition_id> <season_id>
+```
+
+Veri: [StatsBomb Open Data](https://github.com/statsbomb/open-data). Ekranlarda kaynak
+olarak StatsBomb belirtilir. Testnet demosudur; oyuncular ve kulüplerle bir bağı yoktur.
 
 ## Yerelde çalıştırma
 

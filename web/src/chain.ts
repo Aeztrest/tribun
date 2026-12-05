@@ -14,7 +14,7 @@ import {
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
 
-export type Player = { id: number; team: "home" | "away"; name: string; pos: string };
+export type Player = { id: number; team: "home" | "away"; name: string; pos: string; number?: number };
 export type MatchData = {
   matchId: number;
   title: string;
@@ -22,7 +22,11 @@ export type MatchData = {
   home: { name: string; short: string; color: string };
   away: { name: string; short: string; color: string };
   players: Player[];
-  events: { minute: number; kind: string; player: number }[];
+  events: { minute: number; kind: string; player: number; at?: number }[];
+  duration?: number;
+  periods?: { start: number; minute: number }[];
+  result?: string | null;
+  credit?: string;
 };
 
 /** Where the Tribün server lives. Empty = same origin (local dev through the Vite proxy);
@@ -44,6 +48,7 @@ export type AppConfig = {
   oracle: Address;
   snapshotDelay: number;
   adminLocked?: boolean;
+  hasTrack?: boolean;
 };
 
 export const EVENT_KINDS = ["Goal", "Assist", "Save", "CleanSheet", "YellowCard", "RedCard", "OwnGoal"] as const;

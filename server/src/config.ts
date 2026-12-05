@@ -68,8 +68,9 @@ function readJson<T>(rel: string): T {
 }
 
 export type Deployment = { network: string; chainId: number; address: Address; startBlock: number; matchId: number; oracle: Address };
-export type MatchPlayer = { id: number; team: "home" | "away"; name: string; pos: string };
-export type MatchEventSpec = { minute: number; kind: EventKindName; player: number };
+export type MatchPlayer = { id: number; team: "home" | "away"; name: string; pos: string; number?: number };
+/** `at`: seconds on the replay timeline (defaults to minute * 60); `minute`: the broadcast minute. */
+export type MatchEventSpec = { minute: number; kind: EventKindName; player: number; at?: number };
 export type MatchData = {
   matchId: number;
   title: string;
@@ -77,6 +78,12 @@ export type MatchData = {
   away: { name: string; short: string; color: string };
   players: MatchPlayer[];
   events: MatchEventSpec[];
+  /** Replay length in timeline seconds (default 94 minutes). */
+  duration?: number;
+  /** Where each period starts on the timeline and which broadcast minute it starts at. */
+  periods?: { start: number; minute: number }[];
+  result?: string | null;
+  credit?: string;
 };
 
 export const EVENT_KINDS = ["Goal", "Assist", "Save", "CleanSheet", "YellowCard", "RedCard", "OwnGoal"] as const;
@@ -84,7 +91,20 @@ export type EventKindName = (typeof EVENT_KINDS)[number];
 
 export const deployment = readJson<Deployment>(`shared/deployments/${NETWORK}.json`);
 export const abi = readJson<Abi>("shared/abi/TribunMarket.json");
-export const match = readJson<MatchData>("shared/match.json");
+/** Which replay to run: shared/matches/<MATCH>.json (and its pitch track, if any). */
+export const MATCH = process.env.MATCH || "wc2022-final";
+export const match = readJson<MatchData>(`shared/matches/${MATCH}.json`);
+const trackFile = path.join(ROOT, `shared/tracks/${MATCH}.json`);
+/** Ball and player positions for the live pitch, served as-is to browsers (null: synthetic pitch). */
+export const track: string | null = fs.existsSync(trackFile) ? fs.readFileSync(trackFile, "utf8") : null;
+export const eventAt = (e: MatchEventSpec) => e.at ?? e.minute * 60;
+export const MATCH_END = match.duration ?? 94 * 60;
+/** Timeline seconds to the broadcast clock (seconds), e.g. the start of extra time shows 90:00. */
+export function displayClock(t: number) {
+  const ps = match.periods ?? [{ start: 0, minute: 0 }];
+  const p = [...ps].reverse().find((x) => t >= x.start) ?? ps[0];
+  return p.minute * 60 + (t - p.start);
+}
 
 function key(name: "DEPLOYER_KEY" | "ORACLE_KEY", local: Hex): Hex {
   if (isLocal) return local;

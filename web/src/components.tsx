@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
 import type { MatchData, Player } from "./chain";
 import { mon } from "./chain";
-import { ballAt, H, liveClock, phaseAt, playersAt, shirtNumber, W } from "./pitch";
+import { ballAt, displayClock, eventAt, H, liveClock, matchEnd, phaseAt, playersAt, shirtNumber, trackBall, trackMen, W } from "./pitch";
 import { useStore, type ServerState, type Store } from "./store";
 
 // ---- Jersey avatar ----------------------------------------------------------------------
@@ -102,7 +102,7 @@ export function Scorebug({ match, server, store, big }: { match: MatchData; serv
     const t = setInterval(() => setNow(performance.now()), 250);
     return () => clearInterval(t);
   }, []);
-  const clock = Math.min(liveClock(base, now), 94 * 60);
+  const clock = displayClock(Math.min(liveClock(base, now), matchEnd(match)), match);
   const mm = Math.floor(clock / 60);
   const ss = Math.floor(clock % 60);
   const st = server?.status || "pre";
@@ -127,6 +127,7 @@ export function Scorebug({ match, server, store, big }: { match: MatchData; serv
         {st === "pre" ? label : `${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`}
         {st !== "pre" && st !== "live" && <em>{label}</em>}
       </div>
+      {st === "ended" && match.result && <div className="bug-result">{match.result}</div>}
     </div>
   );
 }
@@ -143,25 +144,32 @@ export function Pitch({ store, height }: { store: Store; height?: number }) {
   useEffect(() => {
     let raf = 0;
     const loop = () => {
-      setT(Math.min(liveClock(store.state.clockBase, performance.now()), 94 * 60));
+      setT(Math.min(liveClock(store.state.clockBase, performance.now()), matchEnd(match)));
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
   }, [store, base]);
 
-  const ball = ballAt(t, match);
-  const men = playersAt(t, match, ball);
-  const ph = phaseAt(t, match);
+  const tr = store.track;
+  const ball = tr ? trackBall(tr, t) : { ...ballAt(t, match), holder: 0 };
+  const men = tr ? trackMen(tr, t, match, ball) : playersAt(t, match, ball);
   const latest = feed?.[0];
-  const showLabel = latest && t - latest.minute * 60 < 70 && t >= latest.minute * 60 && KIND_LABEL[latest.kind];
+  const sinceLatest = latest ? t - eventAt(latest) : Infinity;
+  const showLabel = latest && sinceLatest >= 0 && sinceLatest < 70 && KIND_LABEL[latest.kind];
+  // Goal: light up the net that was scored in (home attacks right on our pitch).
+  const ph = tr
+    ? latest?.kind === "Goal" && sinceLatest >= 0 && sinceLatest < 45
+      ? ({ kind: "goal", team: latest.team, player: latest.player, since: sinceLatest } as const)
+      : ({ kind: "play" } as const)
+    : phaseAt(t, match);
   const pad = 4;
 
   return (
     <div className="pitch-box">
       {showLabel && (
         <div className={`pitch-label k-${latest!.kind}`}>
-          {KIND_LABEL[latest!.kind]} <span>{latest!.playerName}</span>
+          {KIND_LABEL[latest!.kind]} <span lang="en">{latest!.playerName}</span>
         </div>
       )}
     <svg className="pitch" viewBox={`${-pad} ${-pad} ${W + pad * 2} ${H + pad * 2}`} style={height ? { height } : undefined} role="img" aria-label="Canlı maç">
@@ -208,7 +216,7 @@ export function Pitch({ store, height }: { store: Store; height?: number }) {
       )}
       {men.map(({ p, x, y, num }) => {
         const color = p.pos === "GK" ? "#e9b949" : match[p.team].color;
-        const hot = ph.kind === "attack" && ph.player === p.id && ph.outcome === "Goal";
+        const hot = tr ? ball.holder === p.id : ph.kind === "attack" && ph.player === p.id && ph.outcome === "Goal";
         return (
           <g key={p.id} transform={`translate(${x} ${y})`}>
             {hot && <circle r="3.2" fill="none" stroke="#ffd24a" strokeWidth="0.4" opacity={0.5 + 0.5 * Math.sin(t / 3)} />}

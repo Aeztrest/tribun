@@ -1,0 +1,430 @@
+{
+ "matchId": 1,
+ "title": "Dünya Kupası 2022 Finali",
+ "note": "Gerçek maçın olay verisi tekrar oynatılır. Testnet demosu; oyuncular ve kulüplerle bir bağı yoktur.",
+ "credit": "Veri: StatsBomb Open Data",
+ "date": "2022-12-18",
+ "home": {
+  "name": "Arjantin",
+  "short": "ARG",
+  "color": "#5fa8e8"
+ },
+ "away": {
+  "name": "Fransa",
+  "short": "FRA",
+  "color": "#2546b8"
+ },
+ "duration": 8485,
+ "periods": [
+  {
+   "start": 0,
+   "minute": 0
+  },
+  {
+   "start": 3155,
+   "minute": 45
+  },
+  {
+   "start": 6372,
+   "minute": 90
+  },
+  {
+   "start": 7337,
+   "minute": 105
+  }
+ ],
+ "result": "Arjantin penaltılarda 4-2 kazandı",
+ "players": [
+  {
+   "id": 101,
+   "team": "home",
+   "name": "Emiliano Martínez",
+   "pos": "GK",
+   "number": 23
+  },
+  {
+   "id": 102,
+   "team": "home",
+   "name": "Nahuel Molina",
+   "pos": "DF",
+   "number": 26
+  },
+  {
+   "id": 103,
+   "team": "home",
+   "name": "Cristian Romero",
+   "pos": "DF",
+   "number": 13
+  },
+  {
+   "id": 104,
+   "team": "home",
+   "name": "Nicolás Otamendi",
+   "pos": "DF",
+   "number": 19
+  },
+  {
+   "id": 105,
+   "team": "home",
+   "name": "Nicolás Tagliafico",
+   "pos": "DF",
+   "number": 3
+  },
+  {
+   "id": 106,
+   "team": "home",
+   "name": "Enzo Fernández",
+   "pos": "MF",
+   "number": 24
+  },
+  {
+   "id": 107,
+   "team": "home",
+   "name": "Rodrigo De Paul",
+   "pos": "MF",
+   "number": 7
+  },
+  {
+   "id": 108,
+   "team": "home",
+   "name": "Alexis MacAllister",
+   "pos": "MF",
+   "number": 20
+  },
+  {
+   "id": 109,
+   "team": "home",
+   "name": "Lionel Messi",
+   "pos": "FW",
+   "number": 10
+  },
+  {
+   "id": 110,
+   "team": "home",
+   "name": "Ángel Di María",
+   "pos": "FW",
+   "number": 11
+  },
+  {
+   "id": 111,
+   "team": "home",
+   "name": "Julián Álvarez",
+   "pos": "FW",
+   "number": 9
+  },
+  {
+   "id": 112,
+   "team": "home",
+   "name": "Gonzalo Montiel",
+   "pos": "DF",
+   "number": 4
+  },
+  {
+   "id": 113,
+   "team": "home",
+   "name": "Paulo Dybala",
+   "pos": "FW",
+   "number": 21
+  },
+  {
+   "id": 114,
+   "team": "home",
+   "name": "Leandro Paredes",
+   "pos": "MF",
+   "number": 5
+  },
+  {
+   "id": 115,
+   "team": "home",
+   "name": "Germán Pezzella",
+   "pos": "DF",
+   "number": 6
+  },
+  {
+   "id": 116,
+   "team": "home",
+   "name": "Marcos Acuña",
+   "pos": "FW",
+   "number": 8
+  },
+  {
+   "id": 117,
+   "team": "home",
+   "name": "Lautaro Martínez",
+   "pos": "FW",
+   "number": 22
+  },
+  {
+   "id": 118,
+   "team": "away",
+   "name": "Hugo Lloris",
+   "pos": "GK",
+   "number": 1
+  },
+  {
+   "id": 119,
+   "team": "away",
+   "name": "Jules Koundé",
+   "pos": "DF",
+   "number": 5
+  },
+  {
+   "id": 120,
+   "team": "away",
+   "name": "Raphaël Varane",
+   "pos": "DF",
+   "number": 4
+  },
+  {
+   "id": 121,
+   "team": "away",
+   "name": "Dayot Upamecano",
+   "pos": "DF",
+   "number": 18
+  },
+  {
+   "id": 122,
+   "team": "away",
+   "name": "Theo Hernández",
+   "pos": "DF",
+   "number": 22
+  },
+  {
+   "id": 123,
+   "team": "away",
+   "name": "Aurélien Tchouaméni",
+   "pos": "MF",
+   "number": 8
+  },
+  {
+   "id": 124,
+   "team": "away",
+   "name": "Adrien Rabiot",
+   "pos": "MF",
+   "number": 14
+  },
+  {
+   "id": 125,
+   "team": "away",
+   "name": "Antoine Griezmann",
+   "pos": "MF",
+   "number": 7
+  },
+  {
+   "id": 126,
+   "team": "away",
+   "name": "Ousmane Dembélé",
+   "pos": "FW",
+   "number": 11
+  },
+  {
+   "id": 127,
+   "team": "away",
+   "name": "Kylian Mbappé",
+   "pos": "FW",
+   "number": 10
+  },
+  {
+   "id": 128,
+   "team": "away",
+   "name": "Olivier Giroud",
+   "pos": "FW",
+   "number": 9
+  },
+  {
+   "id": 129,
+   "team": "away",
+   "name": "Axel Disasi",
+   "pos": "DF",
+   "number": 3
+  },
+  {
+   "id": 130,
+   "team": "away",
+   "name": "Ibrahima Konaté",
+   "pos": "DF",
+   "number": 24
+  },
+  {
+   "id": 131,
+   "team": "away",
+   "name": "Eduardo Camavinga",
+   "pos": "DF",
+   "number": 25
+  },
+  {
+   "id": 132,
+   "team": "away",
+   "name": "Youssouf Fofana",
+   "pos": "MF",
+   "number": 13
+  },
+  {
+   "id": 133,
+   "team": "away",
+   "name": "Kingsley Coman",
+   "pos": "MF",
+   "number": 20
+  },
+  {
+   "id": 134,
+   "team": "away",
+   "name": "Kolo Muani",
+   "pos": "FW",
+   "number": 12
+  },
+  {
+   "id": 135,
+   "team": "away",
+   "name": "Marcus Thuram",
+   "pos": "FW",
+   "number": 26
+  }
+ ],
+ "events": [
+  {
+   "at": 282,
+   "minute": 5,
+   "kind": "Save",
+   "player": 118
+  },
+  {
+   "at": 1344,
+   "minute": 23,
+   "kind": "Goal",
+   "player": 109
+  },
+  {
+   "at": 2121,
+   "minute": 36,
+   "kind": "Assist",
+   "player": 108
+  },
+  {
+   "at": 2123,
+   "minute": 36,
+   "kind": "Goal",
+   "player": 110
+  },
+  {
+   "at": 3081,
+   "minute": 52,
+   "kind": "YellowCard",
+   "player": 106
+  },
+  {
+   "at": 3385,
+   "minute": 49,
+   "kind": "Save",
+   "player": 118
+  },
+  {
+   "at": 3707,
+   "minute": 55,
+   "kind": "YellowCard",
+   "player": 124
+  },
+  {
+   "at": 3956,
+   "minute": 59,
+   "kind": "Save",
+   "player": 118
+  },
+  {
+   "at": 4747,
+   "minute": 72,
+   "kind": "Save",
+   "player": 118
+  },
+  {
+   "at": 5220,
+   "minute": 80,
+   "kind": "Goal",
+   "player": 127
+  },
+  {
+   "at": 5312,
+   "minute": 81,
+   "kind": "Assist",
+   "player": 135
+  },
+  {
+   "at": 5314,
+   "minute": 81,
+   "kind": "Goal",
+   "player": 127
+  },
+  {
+   "at": 5639,
+   "minute": 87,
+   "kind": "YellowCard",
+   "player": 135
+  },
+  {
+   "at": 6081,
+   "minute": 94,
+   "kind": "Save",
+   "player": 101
+  },
+  {
+   "at": 6130,
+   "minute": 95,
+   "kind": "YellowCard",
+   "player": 128
+  },
+  {
+   "at": 6252,
+   "minute": 97,
+   "kind": "Save",
+   "player": 118
+  },
+  {
+   "at": 6308,
+   "minute": 98,
+   "kind": "YellowCard",
+   "player": 116
+  },
+  {
+   "at": 7454,
+   "minute": 107,
+   "kind": "Save",
+   "player": 118
+  },
+  {
+   "at": 7514,
+   "minute": 108,
+   "kind": "Save",
+   "player": 118
+  },
+  {
+   "at": 7515,
+   "minute": 108,
+   "kind": "Goal",
+   "player": 109
+  },
+  {
+   "at": 7844,
+   "minute": 114,
+   "kind": "YellowCard",
+   "player": 114
+  },
+  {
+   "at": 7976,
+   "minute": 116,
+   "kind": "YellowCard",
+   "player": 112
+  },
+  {
+   "at": 8062,
+   "minute": 118,
+   "kind": "Goal",
+   "player": 127
+  },
+  {
+   "at": 8402,
+   "minute": 123,
+   "kind": "Save",
+   "player": 101
+  }
+ ]
+}

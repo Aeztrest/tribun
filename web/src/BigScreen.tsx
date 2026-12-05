@@ -45,7 +45,7 @@ export function BigScreen({ store }: { store: Store }) {
   const nameOf = (id: number) => match.players.find((p) => p.id === id)?.name || `#${id}`;
 
   // Goal takeover on the TV: shown for the latest goal event for ~14 s.
-  const lastGoal = s.chainEvents.find((e) => e.kind === "Goal" && e.dividend > 0n);
+  const lastGoal = s.chainEvents.find((e) => e.kind === "Goal");
   const showGoal = lastGoal && now - lastGoal.t < 14_000;
   const lastCard = s.chainEvents.find((e) => e.kind === "RedCard" || e.kind === "YellowCard");
   useEffect(() => {
@@ -167,6 +167,7 @@ export function BigScreen({ store }: { store: Store }) {
               <span>{joinUrl.replace(/^https?:\/\//, "")}</span>
               <small>Ücretsiz 0,2 testnet MON · cüzdan kurulumu yok</small>
               <small className="gold">Bugüne kadar dağıtılan temettü: {mon(paid, 3)} MON</small>
+              {match.credit && <small>{match.title} · {match.credit}</small>}
             </div>
           </div>
         </div>
@@ -210,7 +211,7 @@ function TvGoal({ store, ev, now }: { store: Store; ev: ChainEvent; now: number 
         <div className="tvg-who">
           <Jersey player={player} match={match} size={120} />
           <div>
-            <div className="tvg-name">{player.name}</div>
+            <div className="tvg-name" lang="en">{player.name}</div>
             <div className="tvg-sub">
               {ev.minute}' · {match[player.team].name}
             </div>
@@ -232,7 +233,9 @@ function TvGoal({ store, ev, now }: { store: Store; ev: ChainEvent; now: number 
               <b>+{mon(e.share, 4)}</b>
             </div>
           ))}
-          {!earners.length && <div className="tvg-row">hesaplanıyor…</div>}
+          {!earners.length && (
+            <div className="tvg-row dim">{ev.dividend === 0n ? "Golden önce kimsede hisse yoktu: havuz bir sonraki gole kaldı" : "hesaplanıyor…"}</div>
+          )}
         </div>
         <div className="tvg-col">
           <div className="tvg-col-title">GOLDEN SONRA ALANLAR · 0 MON</div>

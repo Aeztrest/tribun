@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { parseEventLogs, type Address, type Hex, type Log } from "viem";
-import { monBalance, read, SERVER, type Chainctx, EVENT_KINDS } from "./chain";
+import { api, monBalance, read, SERVER, type Chainctx, EVENT_KINDS } from "./chain";
+import type { Track } from "./pitch";
 
 export const BASE_PRICE = 10n ** 16n; // 0.01 MON
 export const SLOPE = 5n * 10n ** 14n; // 0.0005 MON
@@ -21,6 +22,7 @@ export type ServerState = {
 
 export type FeedItem = {
   minute: number;
+  at?: number;
   kind: string;
   player: number;
   team: "home" | "away";
@@ -122,8 +124,16 @@ export class Store {
     return this.bots.has(a.toLowerCase());
   }
 
+  /** Real ball and player positions for this replay, if the server has them. */
+  track: Track | null = null;
+
   async start() {
     const { ctx } = this;
+    if (ctx.config.hasTrack) {
+      this.track = await fetch(api("/track"))
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null);
+    }
     const ids = ctx.config.match.players.map((p) => p.id);
     const players: Record<number, PlayerState> = {};
     const balances: Record<number, bigint> = {};
