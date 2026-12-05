@@ -32,3 +32,13 @@ export async function send(wallet: WalletClient, to: Address, value: bigint): Pr
   const hash = await wallet.sendTransaction({ to, value, account: wallet.account as Account, chain: wallet.chain });
   return publicClient.waitForTransactionReceipt({ hash, pollingInterval: 100 });
 }
+
+/** Monad runs execution 3 blocks behind consensus: a freshly funded account cannot send until
+ *  the funding transfer is 3 blocks old (~1.2 s). Wait for that before handing the wallet over. */
+export async function waitBlocksAfter(receipt: TransactionReceipt, blocks = 3n) {
+  const target = receipt.blockNumber + blocks;
+  for (let i = 0; i < 50; i++) {
+    if ((await publicClient.getBlockNumber()) >= target) return;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}

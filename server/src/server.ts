@@ -15,8 +15,9 @@ import {
   walletFor,
   type MatchEventSpec,
 } from "./config.js";
-import { send, write } from "./tx.js";
+import { send, waitBlocksAfter, write } from "./tx.js";
 import { Bots } from "./bots.js";
+import { batchRead, bigJson, ChainFeed, parseCalls, type WireLog } from "./feed.js";
 
 // ---- Replay state ---------------------------------------------------------------------
 
@@ -165,6 +166,7 @@ async function fund(address: Address) {
   faucetQueue = job.catch(() => undefined);
   try {
     const r = await job;
+    await waitBlocksAfter(r);
     return { txHash: r.transactionHash, amount: formatEther(FAUCET_AMOUNT) };
   } catch (e) {
     funded.delete(k);
@@ -173,6 +175,13 @@ async function fund(address: Address) {
 }
 
 // ---- HTTP + WebSocket -----------------------------------------------------------------
+
+const READABLE = new Set(["players", "balanceOf", "balanceAt", "claimable", "prizePool", "buyQuote", "sellQuote", "spotPrice"]);
+
+const feed = new ChainFeed((logs: WireLog[], block: bigint) => {
+  const msg = JSON.stringify({ type: "logs", logs, block: String(block) });
+  for (const ws of sockets) if (ws.readyState === WebSocket.OPEN) ws.send(msg);
+});
 
 function snapshot() {
   const { busy, nextIndex, ...rest } = state;
@@ -230,6 +239,18 @@ const server = http.createServer(async (req, res) => {
     const url = (req.url || "/").replace(/^\/api/, "");
     if (req.method === "GET" && url === "/config") return reply(200, publicConfig());
     if (req.method === "GET" && url === "/state") return reply(200, snapshot());
+    if (req.method === "POST" && url === "/read") {
+      const calls = parseCalls(await readBody(req));
+      if (calls.some((c) => !READABLE.has(c.functionName))) return reply(400, { error: "not allowed" });
+      res.writeHead(200, { "content-type": "application/json" });
+      return res.end(bigJson(await batchRead(calls)));
+    }
+    if (req.method === "GET" && url.startsWith("/balance/")) {
+      const address = url.slice("/balance/".length);
+      if (!isAddress(address)) return reply(400, { error: "Geçersiz adres" });
+      res.writeHead(200, { "content-type": "application/json" });
+      return res.end(bigJson({ balance: await publicClient.getBalance({ address }), block: feed.latest }));
+    }
     if (req.method === "POST" && url === "/fund") {
       const { address } = await readBody(req);
       if (!isAddress(address)) return reply(400, { error: "Geçersiz adres" });
@@ -258,11 +279,13 @@ const wss = new WebSocketServer({ server, path: "/ws" });
 wss.on("connection", (ws) => {
   sockets.add(ws);
   ws.send(JSON.stringify({ type: "state", state: snapshot() }));
+  ws.send(JSON.stringify({ type: "logs", logs: feed.backlog(), block: String(feed.latest) }));
   ws.on("close", () => sockets.delete(ws));
 });
 
 async function main() {
   await locateCurrentMatch();
+  await feed.start();
   await bots.init();
   server.listen(PORT, () => {
     console.log(`Tribün server on http://localhost:${PORT}  (${NETWORK}, market ${market}, match ${state.matchId})`);

@@ -11,7 +11,7 @@ import {
   walletFor,
   type MatchEventSpec,
 } from "./config.js";
-import { send, write } from "./tx.js";
+import { send, waitBlocksAfter, write } from "./tx.js";
 
 // Simulation bots. They are labelled as bots in the UI. They trade a little all the time and
 // pile into the scorer right after a goal, which both creates the burst we want to show on
@@ -56,7 +56,7 @@ export class Bots {
     const deployer = walletFor(deployerAccount);
     for (const b of this.bots) {
       const bal = await publicClient.getBalance({ address: b.account.address });
-      if (bal < min / 2n) await send(deployer, b.account.address, min);
+      if (bal < min / 2n) await waitBlocksAfter(await send(deployer, b.account.address, min));
       for (const p of match.players) {
         const held = (await publicClient.readContract({
           address: deployment.address,

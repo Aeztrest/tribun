@@ -12,8 +12,9 @@ asist, kurtarış) havuzun bir kısmını o oyuncunun hisse sahiplerine anında 
 | | |
 | --- | --- |
 | Ağ | Monad Testnet (chainId 10143) |
-| Kontrat | `TribunMarket` — adres: _dağıtımdan sonra buraya_ |
-| Explorer | _doğrulama linki_ |
+| Kontrat | `TribunMarket` — [`0x847981de5e32d7b6562b2f96403cc779c47880a9`](https://testnet.monadexplorer.com/address/0x847981de5e32d7b6562b2f96403cc779c47880a9) |
+| Doğrulama | [Sourcify full match](https://testnet.monadexplorer.com/contracts/full_match/10143/0x847981de5e32d7b6562b2f96403cc779c47880a9/) |
+| Oracle | `0xe02AF9A50F29C36C2CE4f7e637B06CAfF80E82f3` |
 
 ## Neden Monad
 
@@ -62,9 +63,15 @@ Tarayıcıda `http://localhost:5173/#/admin` → **Maçı başlat**. Telefon iç
 cd server && npm run setup:testnet          # .env içine yeni testnet anahtarları (git'e girmez)
 # deployer adresini https://testnet.monad.xyz musluğundan doldurun, oracle'a ~1 MON gönderin
 cd ../contracts && npm run deploy:monadTestnet
-npx hardhat verify --network monadTestnet <adres> <oracle-adresi>
+npx hardhat verify --network monadTestnet <adres> <oracle-adresi>   # Sourcify, anahtar gerekmez
 cd ../server && npm run dev:testnet
+npm run smoke:testnet                       # testnet üzerinde uçtan uca test
 ```
+
+Telefonlar zinciri kendileri sorgulamaz: sunucu logları tek noktadan okuyup WebSocket ile
+yayar, okumaları tek multicall ile yanıtlar (herkese açık RPC 429 döndürüyor). Tarayıcı RPC'ye
+yalnızca işlem göndermek için gider; yoğun demoda `PUBLIC_RPC_URL` ile sağlayıcı anahtarlı
+bir RPC verin.
 
 ## Demo akışı (3 dk)
 

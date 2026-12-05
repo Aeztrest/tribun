@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { parseEventLogs, type Address, type Hex, type Log } from "viem";
-import { read, type Chainctx, EVENT_KINDS } from "./chain";
+import { monBalance, read, type Chainctx, EVENT_KINDS } from "./chain";
 
 export const BASE_PRICE = 10n ** 16n; // 0.01 MON
 export const SLOPE = 5n * 10n ** 14n; // 0.0005 MON
@@ -86,7 +86,6 @@ export class Store {
   state: State = { ready: false, connected: false, players: {}, balances: {}, claimable: {}, block: 0, trades: [], chainEvents: [] };
   private listeners = new Set<() => void>();
   private seen = new Set<string>();
-  private lastBlock = 0n;
   private bots: Set<string>;
   private me: string;
 
@@ -125,12 +124,9 @@ export class Store {
         claimable[id] = await read<bigint>(ctx, "claimable", [ctx.account.address, BigInt(id)]);
       }),
     );
-    const latest = await ctx.publicClient.getBlockNumber();
-    this.lastBlock = latest;
-    this.set({ ready: true, players, balances, claimable, block: Number(latest) });
+    this.set({ ready: true, players, balances, claimable });
     await this.refreshWallet();
-    void this.loop();
-    setInterval(() => void this.refreshWallet(), 3000);
+    setInterval(() => void this.refreshWallet(), 5000);
   }
 
   private connectWs() {
@@ -144,6 +140,10 @@ export class Store {
     ws.onmessage = (m) => {
       const msg = JSON.parse(m.data);
       if (msg.type === "state") this.set({ server: msg.state });
+      if (msg.type === "logs") {
+        const logs = msg.logs.map((l: any) => ({ ...l, blockNumber: BigInt(l.blockNumber) }));
+        void this.ingest(logs).then(() => this.set({ block: Number(msg.block) }));
+      }
       if (msg.type === "event" && ["Goal", "RedCard", "OwnGoal"].includes(msg.item.kind)) {
         this.set({ moment: { feed: msg.item, shownAt: Date.now() } });
       }
@@ -159,39 +159,14 @@ export class Store {
 
   async refreshWallet() {
     const { ctx } = this;
-    const [monBalance, pool] = await Promise.all([
-      ctx.publicClient.getBalance({ address: ctx.account.address }),
-      read<bigint>(ctx, "prizePool"),
-    ]);
-    this.set({ monBalance, pool });
+    const [mon, pool] = await Promise.all([monBalance(ctx.account.address), read<bigint>(ctx, "prizePool")]);
+    this.set({ monBalance: mon, pool });
   }
 
   async refreshClaimable(ids: number[]) {
     const claimable = { ...this.state.claimable };
     await Promise.all(ids.map(async (id) => (claimable[id] = await read<bigint>(this.ctx, "claimable", [this.ctx.account.address, BigInt(id)]))));
     this.set({ claimable });
-  }
-
-  private async loop() {
-    for (;;) {
-      try {
-        const latest = await this.ctx.publicClient.getBlockNumber();
-        if (latest > this.lastBlock) {
-          let from = this.lastBlock + 1n;
-          while (from <= latest) {
-            const to = from + 99n < latest ? from + 99n : latest;
-            const logs = await this.ctx.publicClient.getLogs({ address: this.ctx.config.address, fromBlock: from, toBlock: to });
-            await this.ingest(logs);
-            from = to + 1n;
-          }
-          this.lastBlock = latest;
-          this.set({ block: Number(latest) });
-        }
-      } catch (e) {
-        console.warn("poll failed", e);
-      }
-      await new Promise((r) => setTimeout(r, 400));
-    }
   }
 
   /** Applies contract logs once each (the poller and our own receipts may both deliver them). */
@@ -211,6 +186,7 @@ export class Store {
     let chainEvents = this.state.chainEvents;
     const now = Date.now();
     const touchedClaims = new Set<number>();
+    const touchedBalances = new Set<number>();
     let moment = this.state.moment;
 
     for (const l of fresh) {
@@ -224,7 +200,7 @@ export class Store {
         }
         const trader = (l.args.trader as string).toLowerCase();
         const mine = trader === this.me;
-        if (mine) balances[id] = (balances[id] || 0n) + (l.args.isBuy ? 1n : -1n) * (l.args.amount as bigint);
+        if (mine) touchedBalances.add(id);
         trades = [
           {
             key,
@@ -270,6 +246,16 @@ export class Store {
     }
     this.set({ players, balances, trades, chainEvents, moment });
     if (touchedClaims.size) void this.refreshClaimable([...touchedClaims]);
+    if (touchedBalances.size) await this.refreshBalances([...touchedBalances]);
+  }
+
+  /** Balances are re-read rather than added up from logs, so a log seen twice or a log from
+   *  before the page loaded can never double-count. */
+  async refreshBalances(ids: number[]) {
+    const vals = await Promise.all(ids.map((id) => read<bigint>(this.ctx, "balanceOf", [BigInt(id), this.ctx.account.address])));
+    const balances = { ...this.state.balances };
+    ids.forEach((id, i) => (balances[id] = vals[i]));
+    this.set({ balances });
   }
 }
 

@@ -121,8 +121,55 @@ export async function writeTimed(
   return { receipt, ms: Math.round(performance.now() - started), sync: false };
 }
 
-export function read<T>(ctx: Chainctx, functionName: string, args: readonly unknown[] = []): Promise<T> {
-  return ctx.publicClient.readContract({ address: ctx.config.address, abi: ctx.config.abi, functionName, args }) as Promise<T>;
+// Reads go through the Tribün server, which answers a whole batch with one multicall. Public
+// RPCs rate-limit hard, so phones never poll the chain themselves; they only send transactions.
+type Pending = { functionName: string; args: readonly unknown[]; resolve: (v: any) => void; reject: (e: unknown) => void };
+let queue: Pending[] = [];
+let scheduled = false;
+
+const toWire = (x: any): any => (typeof x === "bigint" ? { $n: x.toString() } : Array.isArray(x) ? x.map(toWire) : x);
+export const reviveBig = (x: any): any =>
+  Array.isArray(x)
+    ? x.map(reviveBig)
+    : x && typeof x === "object"
+      ? "$n" in x
+        ? BigInt(x.$n)
+        : Object.fromEntries(Object.entries(x).map(([k, v]) => [k, reviveBig(v)]))
+      : x;
+
+async function flush() {
+  scheduled = false;
+  const batch = queue.splice(0, 150);
+  if (queue.length) schedule();
+  try {
+    const res = await fetch("/api/read", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ calls: batch.map((c) => ({ functionName: c.functionName, args: toWire(c.args) })) }),
+    });
+    const body = reviveBig(await res.json());
+    if (!res.ok) throw new Error(body.error);
+    batch.forEach((c, i) => c.resolve(body[i]));
+  } catch (e) {
+    batch.forEach((c) => c.reject(e));
+  }
+}
+function schedule() {
+  if (scheduled) return;
+  scheduled = true;
+  setTimeout(flush, 0);
+}
+
+export function read<T>(_ctx: Chainctx, functionName: string, args: readonly unknown[] = []): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    queue.push({ functionName, args, resolve, reject });
+    schedule();
+  });
+}
+
+export async function monBalance(address: string): Promise<bigint> {
+  const res = await fetch(`/api/balance/${address}`);
+  return reviveBig(await res.json()).balance as bigint;
 }
 
 export const mon = (wei: bigint | undefined, digits = 3) => {

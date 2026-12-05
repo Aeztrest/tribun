@@ -29,6 +29,13 @@ const config: HardhatUserConfig = {
       accounts: key ? [key] : [],
     },
   },
+  // Monad Testnet contracts are verified through Monad's Sourcify instance (no API key needed).
+  sourcify: {
+    enabled: true,
+    apiUrl: "https://sourcify-api-monad.blockvision.org",
+    browserUrl: "https://testnet.monadexplorer.com",
+  },
+  etherscan: { enabled: false },
 };
 
 export default config;
