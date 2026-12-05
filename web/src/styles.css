@@ -349,3 +349,4 @@ button:disabled { opacity: .5; cursor: default; }
 @media (prefers-reduced-motion: reduce) {
   .to-rays, .ticker-items { animation: none; }
 }
+.admin .grid button.on { background: var(--green); border-color: var(--green); color: #04110a; }

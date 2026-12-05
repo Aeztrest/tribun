@@ -53,9 +53,9 @@ export function Admin({ store }: { store: Store }) {
         <button onClick={() => control("new")}>Yeni maç (sıfırla)</button>
       </div>
       <div className="grid">
-        {[15, 30, 60, 120].map((v) => (
+        {[1, 2, 4, 8, 15, 30, 60, 120].map((v) => (
           <button key={v} className={s.server?.speed === v ? "on" : ""} onClick={() => control("speed", v)}>
-            Hız {v}x
+            {v === 1 ? "Gerçek hız 1x" : `Hız ${v}x`}
           </button>
         ))}
       </div>
