@@ -1,0 +1,75 @@
+import { useState } from "react";
+import { short } from "./chain";
+import { useStore, type Store } from "./store";
+import { Scoreboard } from "./ui";
+
+// Operator panel for the demo: start the replay, jump to the next goal, change speed.
+export function Admin({ store }: { store: Store }) {
+  const s = useStore(store, (x) => x);
+  const { config } = store.ctx;
+  const [msg, setMsg] = useState("");
+
+  async function control(action: string, value?: unknown) {
+    setMsg("…");
+    const res = await fetch("/api/control", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action, value }),
+    });
+    const body = await res.json();
+    setMsg(res.ok ? "Tamam" : body.error);
+  }
+
+  const st = s.server?.status;
+  return (
+    <div className="admin">
+      <Scoreboard match={config.match} server={s.server} connected={s.connected} pool={s.pool} />
+      <h2>Demo kontrol</h2>
+      <div className="grid">
+        <button className="primary" onClick={() => control("start")} disabled={st === "live"}>
+          {st === "ended" ? "Yeni maç başlat" : "Maçı başlat"}
+        </button>
+        {st === "live" ? (
+          <button onClick={() => control("pause")}>Durdur</button>
+        ) : (
+          <button onClick={() => control("resume")} disabled={st !== "paused"}>Devam</button>
+        )}
+        <button onClick={() => control("skip", 20)}>Sonraki golden 20 sn önceye atla</button>
+        <button onClick={() => control("new")}>Yeni maç (sıfırla)</button>
+      </div>
+      <div className="grid">
+        {[15, 30, 60, 120].map((v) => (
+          <button key={v} className={s.server?.speed === v ? "on" : ""} onClick={() => control("speed", v)}>
+            Hız {v}x
+          </button>
+        ))}
+      </div>
+      <div className="grid">
+        <button onClick={() => control("bots", true)}>Botlar açık</button>
+        <button onClick={() => control("bots", false)}>Botlar kapalı</button>
+      </div>
+      <p className="hint">{msg}</p>
+      <dl className="facts">
+        <dt>Ağ</dt>
+        <dd>{config.chainName} ({config.chainId})</dd>
+        <dt>Kontrat</dt>
+        <dd>
+          {config.explorer ? (
+            <a href={`${config.explorer}/address/${config.address}`} target="_blank" rel="noreferrer">{config.address}</a>
+          ) : (
+            config.address
+          )}
+        </dd>
+        <dt>Maç</dt>
+        <dd>#{s.server?.matchId} · sıradaki olay {s.server?.nextEventMinute ?? "–"}'</dd>
+        <dt>Oracle</dt>
+        <dd>{short(config.oracle)}</dd>
+        <dt>Botlar</dt>
+        <dd>{config.bots.length}</dd>
+      </dl>
+      <p className="hint">
+        Ekranlar: <a href="#/">telefon</a> · <a href="#/big">büyük ekran</a>
+      </p>
+    </div>
+  );
+}

@@ -1,7 +1,8 @@
 import hre from "hardhat";
 import * as fs from "fs";
 import * as path from "path";
-import { parseEther, getAddress } from "viem";
+import { parseEther, getAddress, type Hex } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
 
 // Deploys TribunMarket, registers the demo match's players, creates the match and seeds the
 // prize pool. Writes shared/deployments/<network>.json and shared/abi/TribunMarket.json.
@@ -9,7 +10,7 @@ import { parseEther, getAddress } from "viem";
 //   npx hardhat run scripts/deploy.ts --network localhost
 //   npx hardhat run scripts/deploy.ts --network monadTestnet
 //
-// Env: ORACLE_ADDRESS (defaults to the second local account), POOL_SEED in MON (default 2).
+// Env: ORACLE_ADDRESS or ORACLE_KEY (defaults to the second local account), POOL_SEED in MON (default 2).
 
 const shared = path.join(__dirname, "..", "..", "shared");
 
@@ -19,7 +20,12 @@ async function main() {
   const publicClient = await hre.viem.getPublicClient();
   const deployer = wallets[0];
 
-  const oracle = getAddress(process.env.ORACLE_ADDRESS || wallets[1]?.account.address || deployer.account.address);
+  const oracle = getAddress(
+    process.env.ORACLE_ADDRESS ||
+      (process.env.ORACLE_KEY && hre.network.name !== "localhost" ? privateKeyToAccount(process.env.ORACLE_KEY as Hex).address : "") ||
+      wallets[1]?.account.address ||
+      deployer.account.address,
+  );
   const poolSeed = parseEther(process.env.POOL_SEED || "2");
 
   console.log(`network   ${hre.network.name}`);
