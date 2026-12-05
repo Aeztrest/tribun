@@ -148,9 +148,9 @@ export function playersAt(t: number, match: MatchData, ball: Pt): { p: Player; x
 }
 
 /** Smoothly advancing game clock from the last server tick. */
-export function liveClock(base: { clock: number; at: number; speed: number; live: boolean }, now: number) {
+export function liveClock(base: { clock: number; at: number; speed: number; rate?: number; live: boolean }, now: number) {
   if (!base.live) return base.clock;
-  return base.clock + ((now - base.at) / 1000) * base.speed;
+  return base.clock + ((now - base.at) / 1000) * (base.rate ?? base.speed);
 }
 
 // ---- Real match replay -------------------------------------------------------------------
@@ -197,8 +197,9 @@ export function trackBall(tr: Track, t: number): Pt & { holder: number } {
   const a = b[i];
   const c = b[i + 1];
   const gap = c[0] - a[0];
-  // Long gaps (a stoppage) keep the ball still until the last moment before the next touch.
-  const u = gap <= 0 ? 1 : gap > 3 ? clamp((t - (c[0] - 1.5)) / 1.5, 0, 1) : (t - a[0]) / gap;
+  // Long gaps (a stoppage) keep the ball still, then it travels to the next touch over up to 3 s.
+  const move = Math.min(gap, 3);
+  const u = gap <= 0 ? 1 : ease(clamp((t - (c[0] - move)) / move, 0, 1));
   return { x: lerp(a[1], c[1], u), y: lerp(a[2], c[2], u), holder: a[3] };
 }
 
@@ -222,12 +223,14 @@ export function trackMen(tr: Track, t: number, match: MatchData, ball: Pt) {
         x = lerp(prev[1], next[1], u);
         y = lerp(prev[2], next[2], u);
       } else {
-        const dp = prev ? t - prev[0] : Infinity;
-        const dn = next ? next[0] - t : Infinity;
-        const near = dp < dn ? prev! : next!;
-        const w = clamp(1 - Math.min(dp, dn) / 10, 0, 1);
-        x = lerp(bx, near[1], w);
-        y = lerp(by, near[2], w);
+        // Far from both touches: pulled toward each by how close it is in time, the rest by the
+        // formation slot. Continuous in t (no switch-over at the midpoint).
+        const wp = prev ? clamp(1 - (t - prev[0]) / 8, 0, 1) : 0;
+        const wn = next ? clamp(1 - (next[0] - t) / 8, 0, 1) : 0;
+        const wb = 1 - Math.max(wp, wn);
+        const sum = wb + wp + wn || 1;
+        x = (bx * wb + (prev ? prev[1] * wp : 0) + (next ? next[1] * wn : 0)) / sum;
+        y = (by * wb + (prev ? prev[2] * wp : 0) + (next ? next[2] * wn : 0)) / sum;
       }
     }
     x += 0.6 * Math.sin(t / 3 + p.id);

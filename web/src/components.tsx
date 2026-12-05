@@ -97,12 +97,13 @@ export function Spark({ points, color, w = 80, h = 30, fill = true }: { points: 
 
 export function Scorebug({ match, server, store, big }: { match: MatchData; server?: ServerState; store: Store; big?: boolean }) {
   const base = useStore(store, (s) => s.clockBase);
-  const [now, setNow] = useState(performance.now());
+  const [, setTick] = useState(0);
   useEffect(() => {
-    const t = setInterval(() => setNow(performance.now()), 250);
+    const t = setInterval(() => setTick((n) => n + 1), 250);
     return () => clearInterval(t);
   }, []);
-  const clock = displayClock(Math.min(liveClock(base, now), matchEnd(match)), match);
+  // Always the current time: a stale timestamp with a fresh clock base would show the clock going back.
+  const clock = displayClock(Math.min(liveClock(base, performance.now()), matchEnd(match)), match);
   const mm = Math.floor(clock / 60);
   const ss = Math.floor(clock % 60);
   const st = server?.status || "pre";
@@ -138,22 +139,50 @@ const KIND_LABEL: Record<string, string> = { Goal: "GOL!", Save: "KURTARIŞ", Ye
 
 export function Pitch({ store, height }: { store: Store; height?: number }) {
   const match = store.ctx.config.match;
-  const base = useStore(store, (s) => s.clockBase);
   const feed = useStore(store, (s) => s.server?.feed);
-  const [t, setT] = useState(0);
+  const tr = store.track;
+  type Frame = { t: number; ball: { x: number; y: number; holder: number }; men: ReturnType<typeof playersAt> };
+  const [frame, setFrame] = useState<Frame | null>(null);
+  const shown = useRef<Map<number | "ball", { x: number; y: number }>>(new Map());
   useEffect(() => {
     let raf = 0;
-    const loop = () => {
-      setT(Math.min(liveClock(store.state.clockBase, performance.now()), matchEnd(match)));
+    let last = performance.now();
+    let lastT = -1e9;
+    const loop = (now: number) => {
+      const dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      const t = Math.min(liveClock(store.state.clockBase, now), matchEnd(match));
+      const ballT = tr ? trackBall(tr, t) : { ...ballAt(t, match), holder: 0 };
+      const menT = tr ? trackMen(tr, t, match, ballT) : playersAt(t, match, ballT);
+      // Ease what is drawn toward where the data says things are: smooth at any replay speed.
+      // A skip moves the clock a long way in one frame: then jump straight to the new picture.
+      const skipped = Math.abs(t - lastT) > 20 + store.state.clockBase.speed * 0.5;
+      lastT = t;
+      const ease = (key: number | "ball", x: number, y: number, tau: number) => {
+        const cur = shown.current.get(key);
+        if (!cur || skipped) {
+          shown.current.set(key, { x, y });
+          return { x, y };
+        }
+        const k = 1 - Math.exp(-dt / tau);
+        cur.x += (x - cur.x) * k;
+        cur.y += (y - cur.y) * k;
+        return cur;
+      };
+      const b = ease("ball", ballT.x, ballT.y, 0.14);
+      setFrame({
+        t,
+        ball: { x: b.x, y: b.y, holder: ballT.holder },
+        men: menT.map((m) => ({ ...m, ...ease(m.p.id, m.x, m.y, 0.18) })),
+      });
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [store, base]);
+  }, [store, tr, match]);
 
-  const tr = store.track;
-  const ball = tr ? trackBall(tr, t) : { ...ballAt(t, match), holder: 0 };
-  const men = tr ? trackMen(tr, t, match, ball) : playersAt(t, match, ball);
+  if (!frame) return <div className="pitch-box" />;
+  const { t, ball, men } = frame;
   const latest = feed?.[0];
   const sinceLatest = latest ? t - eventAt(latest) : Infinity;
   const showLabel = latest && sinceLatest >= 0 && sinceLatest < 70 && KIND_LABEL[latest.kind];

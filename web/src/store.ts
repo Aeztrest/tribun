@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { parseEventLogs, type Address, type Hex, type Log } from "viem";
 import { api, monBalance, read, SERVER, type Chainctx, EVENT_KINDS } from "./chain";
-import type { Track } from "./pitch";
+import { liveClock, type Track } from "./pitch";
 
 export const BASE_PRICE = 10n ** 16n; // 0.01 MON
 export const SLOPE = 5n * 10n ** 14n; // 0.0005 MON
@@ -82,7 +82,7 @@ type State = {
   chainEvents: ChainEvent[];
   moment?: Moment;
   /** Server clock at the moment we received it, so screens can run the match clock smoothly. */
-  clockBase: { clock: number; at: number; speed: number; live: boolean };
+  clockBase: { clock: number; at: number; speed: number; rate?: number; live: boolean };
 };
 
 const HISTORY = 240;
@@ -166,7 +166,7 @@ export class Store {
       const msg = JSON.parse(m.data);
       if (msg.type === "state") {
         const st = msg.state as ServerState;
-        this.set({ server: st, clockBase: { clock: st.clock, at: performance.now(), speed: st.speed, live: st.status === "live" } });
+        this.set({ server: st, clockBase: this.syncClock(st) });
       }
       if (msg.type === "logs") {
         const logs = msg.logs.map((l: any) => ({ ...l, blockNumber: BigInt(l.blockNumber) }));
@@ -179,6 +179,21 @@ export class Store {
         this.set({ moment: { ...this.state.moment, feed: msg.item } });
       }
     };
+  }
+
+  /** The match clock runs locally and is only nudged toward the server's, so network jitter
+   *  never makes it jump. It snaps on a skip, pause, speed change or a large drift. */
+  private syncClock(st: ServerState): State["clockBase"] {
+    const now = performance.now();
+    const old = this.state.clockBase;
+    const live = st.status === "live";
+    if (!old.at || !live || !old.live || old.speed !== st.speed) return { clock: st.clock, at: now, speed: st.speed, live };
+    const predicted = liveClock(old, now);
+    const err = st.clock - predicted;
+    if (Math.abs(err) > 3 * st.speed) return { clock: st.clock, at: now, speed: st.speed, live };
+    // Never step back: run up to 15% faster or slower until the next update closes the gap.
+    const rate = Math.min(1.15 * st.speed, Math.max(0.85 * st.speed, st.speed + err / 2));
+    return { clock: predicted, at: now, speed: st.speed, rate, live };
   }
 
   dismissMoment() {
