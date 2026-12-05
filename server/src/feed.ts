@@ -31,10 +31,32 @@ export class ChainFeed {
 
   async start() {
     this.latest = await publicClient.getBlockNumber();
+    void this.backfill(this.latest);
     void this.loop();
   }
 
-  /** Logs from the last ~2 minutes, sent to a browser when it connects. */
+  /** Loads older logs in the background (newest first) so holders from before a restart are known. */
+  private async backfill(head: bigint) {
+    const floor = BigInt(Math.max(deployment.startBlock, Number(head) - 30_000));
+    let to = head;
+    let loaded = 0;
+    while (to > floor && this.recent.length < 4000) {
+      const from = to - 99n > floor ? to - 99n : floor;
+      try {
+        const logs = await publicClient.getLogs({ address: deployment.address, fromBlock: from, toBlock: to });
+        if (logs.length) {
+          this.recent = [...logs.map(toWire), ...this.recent].slice(-4000);
+          loaded += logs.length;
+        }
+        to = from - 1n;
+      } catch {
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+    }
+    console.log(`feed: backfilled ${loaded} logs`);
+  }
+
+  /** Recent logs (up to 4000), sent to a browser when it connects. */
   backlog() {
     return this.recent;
   }
@@ -53,7 +75,8 @@ export class ChainFeed {
             from = to + 1n;
           }
           this.latest = head;
-          this.recent = [...this.recent, ...out].filter((l) => BigInt(l.blockNumber) > head - 300n).slice(-1500);
+          // Keep a deep backlog so a screen that opens mid-match still knows who holds what.
+          this.recent = [...this.recent, ...out].slice(-4000);
           this.onLogs(out, head);
         }
       } catch (e: any) {

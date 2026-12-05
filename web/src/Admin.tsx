@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api, short } from "./chain";
 import { useStore, type Store } from "./store";
-import { Scoreboard } from "./ui";
+import { Scorebug } from "./components";
 
 // Operator panel for the demo: start the replay, jump to the next goal, change speed.
 export function Admin({ store }: { store: Store }) {
@@ -24,7 +24,7 @@ export function Admin({ store }: { store: Store }) {
   const st = s.server?.status;
   return (
     <div className="admin">
-      <Scoreboard match={config.match} server={s.server} connected={s.connected} pool={s.pool} />
+      <div className="admin-bug"><Scorebug match={config.match} server={s.server} store={store} /></div>
       <h2>Demo kontrol</h2>
       {config.adminLocked && (
         <div className="grid">

@@ -1,24 +1,43 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, errorText, KIND_TR, mon, short, writeTimed, type Player } from "./chain";
 import { buyTotal, sellPayout, useStore, type Store } from "./store";
-import { Scoreboard, Sparkline, changePct } from "./ui";
+import { changePct } from "./ui";
+import { CountUp, Flash, Jersey, Pitch, Scorebug, Spark } from "./components";
+import { cardFx, coin, enableSound, goalFx } from "./fx";
 
-type Toast = { text: string; tone: "ok" | "err" };
+type Toast = { text: string; tone: "ok" | "err"; ms?: number };
+type Filter = "all" | "home" | "away" | "mine";
+
+const n = (wei: bigint) => Number(wei) / 1e18;
 
 export function Phone({ store }: { store: Store }) {
   const { ctx } = store;
   const { match, snapshotDelay } = ctx.config;
   const s = useStore(store, (x) => x);
-  const [tab, setTab] = useState<"players" | "mine" | "feed">("players");
-  const [team, setTeam] = useState<"home" | "away">("home");
-  const [busy, setBusy] = useState<number | "claim" | "fund" | null>(null);
+  const [filter, setFilter] = useState<Filter>("all");
+  const [open, setOpen] = useState<Player | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
+  const [showPitch, setShowPitch] = useState(true);
+  const [onboarded, setOnboarded] = useState(() => localStorage.getItem("tribun.onboarded") === "1");
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 3500);
+    const t = setTimeout(() => setToast(null), 3200);
     return () => clearTimeout(t);
   }, [toast]);
+
+  // Hot = several buys in the last 20 seconds.
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const heat = useMemo(() => {
+    const m: Record<number, number> = {};
+    for (const t of s.trades) if (t.isBuy && now - t.t < 20_000) m[t.playerId] = (m[t.playerId] || 0) + t.amount;
+    return m;
+  }, [s.trades, now]);
 
   const lastBuyBlock = useMemo(() => {
     const m: Record<number, number> = {};
@@ -27,24 +46,50 @@ export function Phone({ store }: { store: Store }) {
   }, [s.trades]);
 
   const totalClaimable = Object.values(s.claimable).reduce((a, b) => a + b, 0n);
-  const lowBalance = s.monBalance !== undefined && s.monBalance < 10n ** 17n;
+  const holdingsValue = match.players.reduce((a, p) => a + sellPayout(s.players[p.id]?.supply || 0n, s.balances[p.id] || 0n), 0n);
 
-  async function trade(p: Player, n: number, isBuy: boolean) {
+  async function fund() {
+    setBusy("fund");
+    try {
+      const res = await fetch(api("/fund"), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ address: ctx.account.address }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error);
+      await store.refreshWallet();
+      setToast({ text: `${body.amount} MON cüzdanında`, tone: "ok" });
+    } catch (e) {
+      setToast({ text: errorText(e), tone: "err" });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function start() {
+    enableSound();
+    localStorage.setItem("tribun.onboarded", "1");
+    setOnboarded(true);
+    if ((s.monBalance ?? 0n) < 5n * 10n ** 16n) await fund();
+  }
+
+  async function trade(p: Player, amount: number, isBuy: boolean) {
     const st = s.players[p.id];
-    if (!st) return;
-    setBusy(p.id);
+    if (!st || amount <= 0) return;
+    setBusy(`${p.id}`);
     try {
       let r;
       if (isBuy) {
-        const max = (buyTotal(st.supply, BigInt(n)) * 103n) / 100n;
-        r = await writeTimed(ctx, "buy", [BigInt(p.id), BigInt(n), max], max);
+        const max = (buyTotal(st.supply, BigInt(amount)) * 103n) / 100n;
+        r = await writeTimed(ctx, "buy", [BigInt(p.id), BigInt(amount), max], max);
       } else {
-        const min = (sellPayout(st.supply, BigInt(n)) * 97n) / 100n;
-        r = await writeTimed(ctx, "sell", [BigInt(p.id), BigInt(n), min]);
+        const min = (sellPayout(st.supply, BigInt(amount)) * 97n) / 100n;
+        r = await writeTimed(ctx, "sell", [BigInt(p.id), BigInt(amount), min]);
       }
       await store.ingest(r.receipt.logs);
       void store.refreshWallet();
-      setToast({ text: `${p.name}: ${n} hisse ${isBuy ? "alındı" : "satıldı"} · onay ${r.ms} ms`, tone: "ok" });
+      setToast({ text: `${amount} × ${p.name} ${isBuy ? "alındı" : "satıldı"}`, tone: "ok", ms: r.ms });
     } catch (e) {
       setToast({ text: errorText(e), tone: "err" });
     } finally {
@@ -60,7 +105,8 @@ export function Phone({ store }: { store: Store }) {
       const r = await writeTimed(ctx, "claim", [ids]);
       await store.ingest(r.receipt.logs);
       void store.refreshWallet();
-      setToast({ text: `${mon(totalClaimable, 4)} MON temettü cüzdanında · ${r.ms} ms`, tone: "ok" });
+      coin();
+      setToast({ text: `+${mon(totalClaimable, 4)} MON temettü cüzdanında`, tone: "ok", ms: r.ms });
     } catch (e) {
       setToast({ text: errorText(e), tone: "err" });
     } finally {
@@ -68,214 +114,328 @@ export function Phone({ store }: { store: Store }) {
     }
   }
 
-  async function fund() {
-    setBusy("fund");
-    try {
-      const res = await fetch(api("/fund"), {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ address: ctx.account.address }),
-      });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.error);
-      await store.refreshWallet();
-      setToast({ text: `${body.amount} MON yüklendi`, tone: "ok" });
-    } catch (e) {
-      setToast({ text: errorText(e), tone: "err" });
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  const row = (p: Player) => {
-    const st = s.players[p.id];
-    if (!st) return null;
-    const held = s.balances[p.id] || 0n;
-    const pct = changePct(st);
-    const waitBlocks = lastBuyBlock[p.id] !== undefined ? lastBuyBlock[p.id] + snapshotDelay - s.block : 0;
-    const color = match[p.team].color;
-    return (
-      <div className="prow" key={p.id} style={{ borderLeftColor: color }}>
-        <div className="prow-main">
-          <div className="pname">
-            <span className="pos">{p.pos}</span> {p.name}
-          </div>
-          <div className="pmeta">
-            <b>{mon(st.price, 4)}</b> MON
-            <span className={pct >= 0 ? "up" : "down"}>
-              {pct >= 0 ? "▲" : "▼"} {Math.abs(pct).toFixed(1)}%
-            </span>
-            {held > 0n && <span className="held">{held.toString()} hisse</span>}
-            {held > 0n && waitBlocks > 0 && (
-              <span className="warm" title="Yeni aldığın hisseler bu kadar blok sonra temettüye dahil olur">
-                ⏳ {Math.ceil(waitBlocks * 0.4)} sn
-              </span>
-            )}
-          </div>
-        </div>
-        <Sparkline points={st.history.map((h) => Number(h.price))} color={color} />
-        <div className="pbtns">
-          <button disabled={busy !== null} onClick={() => trade(p, 1, true)}>+1</button>
-          <button disabled={busy !== null} onClick={() => trade(p, 5, true)}>+5</button>
-          <button className="sell" disabled={busy !== null || held === 0n} onClick={() => trade(p, Number(held), false)}>
-            Sat
-          </button>
-        </div>
-      </div>
-    );
-  };
-
-  const mine = match.players.filter((p) => (s.balances[p.id] || 0n) > 0n || (s.claimable[p.id] || 0n) > 0n);
-  const portfolioValue = mine.reduce((a, p) => a + sellPayout(s.players[p.id]?.supply || 0n, s.balances[p.id] || 0n), 0n);
+  const list = match.players
+    .filter((p) =>
+      filter === "all" ? true : filter === "mine" ? (s.balances[p.id] || 0n) > 0n || (s.claimable[p.id] || 0n) > 0n : p.team === filter,
+    )
+    .sort((a, b) => Number((s.players[b.id]?.price || 0n) - (s.players[a.id]?.price || 0n)));
 
   return (
-    <div className="phone">
-      <Scoreboard match={match} server={s.server} connected={s.connected} pool={s.pool} />
+    <div className="app">
+      <header className="top">
+        <Scorebug match={match} server={s.server} store={store} />
+        <button className="pitch-toggle" onClick={() => setShowPitch((v) => !v)}>
+          {showPitch ? "Sahayı gizle" : "Maçı izle"}
+        </button>
+      </header>
 
-      <div className="wallet">
-        <div>
-          <div className="label">Cüzdan {short(ctx.account.address)}</div>
-          <div className="big">{mon(s.monBalance, 3)} MON</div>
+      {showPitch && (
+        <div className="pitch-wrap">
+          <Pitch store={store} />
         </div>
-        {lowBalance ? (
-          <button className="primary" disabled={busy !== null} onClick={fund}>
-            {busy === "fund" ? "Yükleniyor…" : "Cüzdanı doldur"}
+      )}
+
+      <section className="wallet-card">
+        <div className="wc-row">
+          <div>
+            <div className="wc-label">Cüzdanın · {short(ctx.account.address)}</div>
+            <div className="wc-balance">
+              <CountUp value={n(s.monBalance ?? 0n)} digits={3} /> <small>MON</small>
+            </div>
+          </div>
+          <div className="wc-right">
+            <div className="wc-label">Hisselerin</div>
+            <div className="wc-hold">
+              <CountUp value={n(holdingsValue)} digits={3} /> <small>MON</small>
+            </div>
+          </div>
+        </div>
+        {(s.monBalance ?? 0n) < 2n * 10n ** 16n ? (
+          <button className="btn-gold wide" disabled={busy !== null} onClick={fund}>
+            {busy === "fund" ? "Yükleniyor…" : "Ücretsiz 0,2 MON al"}
           </button>
         ) : (
-          <button className="primary" disabled={busy !== null || totalClaimable === 0n} onClick={claim}>
-            {busy === "claim" ? "Alınıyor…" : `Temettü al · ${mon(totalClaimable, 4)}`}
+          <button className={`btn-gold wide ${totalClaimable > 0n ? "glow" : ""}`} disabled={busy !== null || totalClaimable === 0n} onClick={claim}>
+            {busy === "claim" ? "Toplanıyor…" : totalClaimable > 0n ? <>Temettüyü topla · +<CountUp value={n(totalClaimable)} digits={4} /> MON</> : "Gol olunca temettü burada birikir"}
           </button>
         )}
-      </div>
+        <div className="wc-pool">
+          Ödül havuzu <b><CountUp value={n(s.pool ?? 0n)} digits={2} /> MON</b> · her golde %5'i golcünün hissedarlarına
+        </div>
+      </section>
 
-      <nav className="tabs">
-        <button className={tab === "players" ? "on" : ""} onClick={() => setTab("players")}>Oyuncular</button>
-        <button className={tab === "mine" ? "on" : ""} onClick={() => setTab("mine")}>Portföyüm</button>
-        <button className={tab === "feed" ? "on" : ""} onClick={() => setTab("feed")}>Akış</button>
+      <nav className="chips">
+        {(
+          [
+            ["all", "Tümü"],
+            ["home", match.home.name],
+            ["away", match.away.name],
+            ["mine", "Kadrom"],
+          ] as [Filter, string][]
+        ).map(([k, label]) => (
+          <button key={k} className={filter === k ? "on" : ""} onClick={() => setFilter(k)}>
+            {label}
+          </button>
+        ))}
       </nav>
 
-      {tab === "players" && (
-        <>
-          <div className="teams">
-            {(["home", "away"] as const).map((t) => (
-              <button key={t} className={team === t ? "on" : ""} style={{ borderColor: match[t].color }} onClick={() => setTeam(t)}>
-                {match[t].name}
-              </button>
-            ))}
-          </div>
-          <div className="plist">{match.players.filter((p) => p.team === team).map(row)}</div>
-        </>
+      <div className="market">
+        {list.map((p) => {
+          const st = s.players[p.id];
+          if (!st) return null;
+          const pct = changePct(st);
+          const held = s.balances[p.id] || 0n;
+          const hot = (heat[p.id] || 0) >= 4;
+          return (
+            <button key={p.id} className={`mrow ${hot ? "hot" : ""}`} onClick={() => setOpen(p)}>
+              <Jersey player={p} match={match} size={42} />
+              <div className="mrow-mid">
+                <div className="mrow-name">
+                  {p.name} {hot && <span className="badge-hot">SICAK</span>}
+                </div>
+                <div className="mrow-sub">
+                  {p.pos} · {match[p.team].short}
+                  {held > 0n && <span className="held"> · {held.toString()} hisse</span>}
+                </div>
+              </div>
+              <Spark points={st.history.map((h) => Number(h.price))} color={pct >= 0 ? "#3ee08f" : "#ff5d5d"} w={56} h={26} fill={false} />
+              <div className="mrow-price">
+                <Flash value={st.price}>{mon(st.price, 4)}</Flash>
+                <span className={`pct ${pct >= 0 ? "up" : "down"}`}>
+                  {pct >= 0 ? "+" : ""}
+                  {pct.toFixed(1)}%
+                </span>
+              </div>
+            </button>
+          );
+        })}
+        {!list.length && <p className="empty">Henüz hissen yok. Bir oyuncuya dokun ve al.</p>}
+      </div>
+
+      <p className="foot-note">
+        {match.title}. Temettü, olayın zincire yazıldığı bloktan {snapshotDelay} blok (~{snapshotDelay * 0.4} sn) önceki
+        hissedarlara dağıtılır. Monad Testnet · testnet MON, gerçek para değil.
+      </p>
+
+      {open && (
+        <Sheet
+          store={store}
+          player={open}
+          busy={busy !== null}
+          waitBlocks={lastBuyBlock[open.id] !== undefined ? lastBuyBlock[open.id] + snapshotDelay - s.block : 0}
+          onClose={() => setOpen(null)}
+          onTrade={trade}
+        />
       )}
 
-      {tab === "mine" && (
-        <div className="plist">
-          <div className="summary">
-            <div>
-              <div className="label">Hisselerin satış değeri</div>
-              <div className="big">{mon(portfolioValue, 4)} MON</div>
-            </div>
-            <div>
-              <div className="label">Alınmamış temettü</div>
-              <div className="big gold">{mon(totalClaimable, 4)} MON</div>
-            </div>
-          </div>
-          {mine.length ? mine.map(row) : <p className="empty">Henüz hissen yok. Oyuncular sekmesinden al.</p>}
-          <p className="hint">
-            Temettü, olayın zincire yazıldığı bloktan {snapshotDelay} blok (yaklaşık {snapshotDelay * 0.4} saniye) önceki
-            bakiyene göre dağıtılır. Golü görüp sonradan alan o golden pay alamaz.
-          </p>
+      {s.moment && <Moment store={store} onBuy={(p) => trade(p, 5, true)} />}
+
+      {toast && (
+        <div className={`toast ${toast.tone}`}>
+          {toast.text}
+          {toast.ms !== undefined && <span className="toast-ms">⚡ {toast.ms} ms</span>}
         </div>
       )}
 
-      {tab === "feed" && (
-        <div className="feed">
-          {(s.server?.feed || []).map((f, i) => (
-            <div className={`fitem k-${f.kind}`} key={i}>
-              <span className="min">{f.minute}'</span>
-              <span className="kind">{KIND_TR[f.kind] || f.kind}</span>
-              <span className="who">{f.playerName}</span>
-              <span className="div">{f.dividend && f.dividend !== "0" ? `+${Number(f.dividend).toFixed(4)} MON` : ""}</span>
-            </div>
-          ))}
-          {!s.server?.feed.length && <p className="empty">Maç başlayınca olaylar burada akar.</p>}
-        </div>
-      )}
-
-      {toast && <div className={`toast ${toast.tone}`}>{toast.text}</div>}
-      {s.moment && <MomentOverlay store={store} />}
+      {!onboarded && <Onboarding store={store} busy={busy === "fund"} onStart={start} />}
     </div>
   );
 }
 
-function MomentOverlay({ store }: { store: Store }) {
+function Onboarding({ store, busy, onStart }: { store: Store; busy: boolean; onStart: () => void }) {
+  const { match } = store.ctx.config;
+  return (
+    <div className="onboard">
+      <div className="ob-logo">TRİBÜN</div>
+      <div className="ob-tag">Maçı izle. Oyuncuya yatırım yap. Gol olunca kazan.</div>
+      <div className="ob-match">
+        <span style={{ color: match.home.color }}>{match.home.name}</span> vs <span style={{ color: match.away.color }}>{match.away.name}</span>
+      </div>
+      <ol className="ob-steps">
+        <li>
+          <b>Oyuncu hissesi al.</b> Fiyatı talep belirler: herkes alırsa yükselir.
+        </li>
+        <li>
+          <b>Gol olsun.</b> Ödül havuzunun %5'i, golden önce hissesi olanlara saniyeler içinde dağıtılır.
+        </li>
+        <li>
+          <b>Topla ya da sat.</b> Her şey Monad üzerinde, onay bir saniyenin altında.
+        </li>
+      </ol>
+      <button className="btn-primary huge" disabled={busy} onClick={onStart}>
+        {busy ? "Cüzdanın hazırlanıyor…" : "Başla · ücretsiz 0,2 MON"}
+      </button>
+      <div className="ob-small">Testnet: gerçek para yok. Ses ve titreşim gol anı için açılır.</div>
+    </div>
+  );
+}
+
+function Sheet({
+  store,
+  player,
+  busy,
+  waitBlocks,
+  onClose,
+  onTrade,
+}: {
+  store: Store;
+  player: Player;
+  busy: boolean;
+  waitBlocks: number;
+  onClose: () => void;
+  onTrade: (p: Player, n: number, isBuy: boolean) => Promise<void>;
+}) {
+  const { match } = store.ctx.config;
+  const st = useStore(store, (x) => x.players[player.id]);
+  const held = useStore(store, (x) => x.balances[player.id] || 0n);
+  const owed = useStore(store, (x) => x.claimable[player.id] || 0n);
+  const [amount, setAmount] = useState(5);
+  if (!st) return null;
+  const pct = changePct(st);
+  const cost = buyTotal(st.supply, BigInt(amount));
+  const sellAll = sellPayout(st.supply, held);
+  const color = match[player.team].color;
+  return (
+    <div className="sheet-bg" onClick={onClose}>
+      <div className="sheet" onClick={(e) => e.stopPropagation()} style={{ ["--c" as any]: color }}>
+        <div className="sheet-grab" />
+        <div className="sheet-head">
+          <Jersey player={player} match={match} size={64} />
+          <div>
+            <div className="sheet-name">{player.name}</div>
+            <div className="sheet-sub">
+              {player.pos} · {match[player.team].name}
+            </div>
+          </div>
+          <div className="sheet-price">
+            <Flash value={st.price}>{mon(st.price, 4)}</Flash>
+            <small>MON / hisse</small>
+            <span className={`pct ${pct >= 0 ? "up" : "down"}`}>
+              {pct >= 0 ? "+" : ""}
+              {pct.toFixed(1)}%
+            </span>
+          </div>
+        </div>
+        <div className="sheet-chart">
+          <Spark points={st.history.map((h) => Number(h.price))} color={color} w={340} h={90} />
+        </div>
+        <div className="sheet-stats">
+          <div>
+            <span>Toplam hisse</span>
+            <b>{st.supply.toString()}</b>
+          </div>
+          <div>
+            <span>Sende</span>
+            <b>{held.toString()}</b>
+          </div>
+          <div>
+            <span>Bekleyen temettü</span>
+            <b className="gold">{mon(owed, 4)}</b>
+          </div>
+        </div>
+        {held > 0n && waitBlocks > 0 && (
+          <div className="warm-bar">
+            <div className="warm-fill" style={{ width: `${(1 - waitBlocks / store.ctx.config.snapshotDelay) * 100}%` }} />
+            <span>Yeni hisselerin {Math.ceil(waitBlocks * 0.4)} sn sonra temettüye dahil olur</span>
+          </div>
+        )}
+        <div className="amounts">
+          {[1, 5, 10, 25].map((v) => (
+            <button key={v} className={amount === v ? "on" : ""} onClick={() => setAmount(v)}>
+              {v}
+            </button>
+          ))}
+        </div>
+        <button className="btn-primary huge" disabled={busy} onClick={() => onTrade(player, amount, true)}>
+          {busy ? "Gönderiliyor…" : `${amount} hisse al · ${mon(cost, 4)} MON`}
+        </button>
+        {held > 0n && (
+          <button className="btn-sell" disabled={busy} onClick={() => onTrade(player, Number(held), false)}>
+            Hepsini sat · {mon(sellAll, 4)} MON
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Moment({ store, onBuy }: { store: Store; onBuy: (p: Player) => Promise<void> }) {
   const moment = useStore(store, (x) => x.moment)!;
   const { match } = store.ctx.config;
   const player = match.players.find((p) => p.id === moment.feed.player)!;
-  const [busy, setBusy] = useState(false);
+  const color = match[player.team].color;
+  const isGoal = moment.feed.kind === "Goal";
+  const ev = moment.chain;
+  const [buying, setBuying] = useState(false);
 
   useEffect(() => {
-    const t = setTimeout(() => store.dismissMoment(), 7000);
+    if (isGoal) goalFx(color);
+    else cardFx();
+    const t = setTimeout(() => store.dismissMoment(), isGoal ? 9000 : 4000);
     return () => clearTimeout(t);
-  }, [moment.shownAt, store]);
+  }, [moment.shownAt]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const ev = moment.chain;
-  const isGoal = moment.feed.kind === "Goal";
-  const color = match[player.team].color;
+  useEffect(() => {
+    if (ev?.myShare && ev.myShare > 0n) coin();
+  }, [ev?.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function buyNow() {
-    setBusy(true);
-    try {
-      const st = store.state.players[player.id];
-      const max = (buyTotal(st.supply, 5n) * 103n) / 100n;
-      const r = await writeTimed(store.ctx, "buy", [BigInt(player.id), 5n, max], max);
-      await store.ingest(r.receipt.logs);
-    } catch {
-      /* the list view shows errors; keep the moment clean */
-    } finally {
-      setBusy(false);
-      store.dismissMoment();
-    }
+  if (!isGoal) {
+    return (
+      <div className={`card-banner ${moment.feed.kind === "RedCard" ? "red" : "yellow"}`} onClick={() => store.dismissMoment()}>
+        <span className="card-icon" />
+        <div>
+          <b>
+            {moment.feed.minute}' {KIND_TR[moment.feed.kind]}
+          </b>
+          <div>
+            {player.name} · {match[player.team].name}
+          </div>
+        </div>
+      </div>
+    );
   }
 
   return (
-    <div className="moment" style={{ background: `radial-gradient(circle at 50% 30%, ${color}ee, #0b1410 75%)` }} onClick={() => store.dismissMoment()}>
-      <div className="moment-kind">{isGoal ? "GOL!" : KIND_TR[moment.feed.kind]}</div>
-      <div className="moment-player">
-        {moment.feed.minute}' {player.name}
+    <div className="takeover" style={{ ["--c" as any]: color }} onClick={() => store.dismissMoment()}>
+      <div className="to-rays" />
+      <div className="to-word">GOOOL!</div>
+      <Jersey player={player} match={match} size={110} />
+      <div className="to-name">{player.name}</div>
+      <div className="to-sub">
+        {moment.feed.minute}' · {match[player.team].name}
       </div>
-      <div className="moment-team">{match[player.team].name}</div>
-      {isGoal && (
-        <div className="moment-div">
-          {!ev && <span className="pulse">Temettü zincire yazılıyor…</span>}
-          {ev && (
-            <>
-              <div>
-                Hisse sahiplerine <b>{mon(ev.dividend, 4)} MON</b> dağıtıldı
-                {moment.feed.ms !== undefined && <span className="ms"> · {moment.feed.ms} ms</span>}
+      <div className="to-panel">
+        {!ev && <div className="pulse">Temettü zincire yazılıyor…</div>}
+        {ev && (
+          <>
+            <div className="to-dist">
+              Hissedarlara <b>{mon(ev.dividend, 4)} MON</b> dağıtıldı
+              {moment.feed.ms !== undefined && <span className="to-ms"> ⚡ {moment.feed.ms} ms</span>}
+            </div>
+            {ev.myShare && ev.myShare > 0n ? (
+              <div className="to-mine">
+                +<CountUp value={n(ev.myShare)} digits={5} ms={1400} /> MON
+                <small>senin payın</small>
               </div>
-              {ev.myShare && ev.myShare > 0n ? (
-                <div className="mine">Senin payın: +{mon(ev.myShare, 5)} MON</div>
-              ) : ev.myHeldNow && ev.myHeldNow > 0n ? (
-                <div className="late">Hisseni golden hemen önce aldın: bu golden pay yok ({store.ctx.config.snapshotDelay} blok kuralı).</div>
-              ) : (
-                <div className="late">Bu oyuncunun hissesi sende yoktu.</div>
-              )}
-            </>
-          )}
-        </div>
-      )}
-      {isGoal && (
-        <button
-          className="primary"
-          disabled={busy}
-          onClick={(e) => {
-            e.stopPropagation();
-            void buyNow();
-          }}
-        >
-          {busy ? "Alınıyor…" : `${player.name} · 5 hisse al`}
-        </button>
-      )}
+            ) : ev.myHeldNow && ev.myHeldNow > 0n ? (
+              <div className="to-late">Hisseni golden hemen önce aldın: bu golün temettüsü golden en az 10 sn önce hissesi olanlara.</div>
+            ) : (
+              <div className="to-late">Bu golden pay almadın. Bir sonrakine hazır ol.</div>
+            )}
+          </>
+        )}
+      </div>
+      <button
+        className="btn-primary huge"
+        disabled={buying}
+        onClick={(e) => {
+          e.stopPropagation();
+          setBuying(true);
+          void onBuy(player).finally(() => store.dismissMoment());
+        }}
+      >
+        {buying ? "Alınıyor…" : `${player.name} · 5 hisse al`}
+      </button>
     </div>
   );
 }

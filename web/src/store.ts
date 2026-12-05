@@ -8,6 +8,7 @@ export const FEE_BPS = 300n;
 
 export type ServerState = {
   matchId: number;
+  clock: number;
   status: "pre" | "live" | "paused" | "ended";
   minute: number;
   second: number;
@@ -58,6 +59,7 @@ export type ChainEvent = {
   txHash: Hex;
   myShare?: bigint; // what this wallet earned from it
   myHeldNow?: bigint;
+  earners?: { address: string; share: bigint; bot: boolean; mine: boolean }[];
 };
 
 export type PlayerState = { supply: bigint; price: bigint; openPrice: bigint; history: { t: number; price: bigint }[] };
@@ -77,13 +79,25 @@ type State = {
   trades: Trade[];
   chainEvents: ChainEvent[];
   moment?: Moment;
+  /** Server clock at the moment we received it, so screens can run the match clock smoothly. */
+  clockBase: { clock: number; at: number; speed: number; live: boolean };
 };
 
 const HISTORY = 240;
 const TRADES = 600;
 
 export class Store {
-  state: State = { ready: false, connected: false, players: {}, balances: {}, claimable: {}, block: 0, trades: [], chainEvents: [] };
+  state: State = {
+    ready: false,
+    connected: false,
+    players: {},
+    balances: {},
+    claimable: {},
+    block: 0,
+    trades: [],
+    chainEvents: [],
+    clockBase: { clock: 0, at: 0, speed: 30, live: false },
+  };
   private listeners = new Set<() => void>();
   private seen = new Set<string>();
   private bots: Set<string>;
@@ -109,7 +123,6 @@ export class Store {
   }
 
   async start() {
-    this.connectWs();
     const { ctx } = this;
     const ids = ctx.config.match.players.map((p) => p.id);
     const players: Record<number, PlayerState> = {};
@@ -125,6 +138,8 @@ export class Store {
       }),
     );
     this.set({ ready: true, players, balances, claimable });
+    // Only now start taking logs, so the backlog lands on top of the loaded players.
+    this.connectWs();
     await this.refreshWallet();
     setInterval(() => void this.refreshWallet(), 5000);
   }
@@ -139,10 +154,13 @@ export class Store {
     };
     ws.onmessage = (m) => {
       const msg = JSON.parse(m.data);
-      if (msg.type === "state") this.set({ server: msg.state });
+      if (msg.type === "state") {
+        const st = msg.state as ServerState;
+        this.set({ server: st, clockBase: { clock: st.clock, at: performance.now(), speed: st.speed, live: st.status === "live" } });
+      }
       if (msg.type === "logs") {
         const logs = msg.logs.map((l: any) => ({ ...l, blockNumber: BigInt(l.blockNumber) }));
-        void this.ingest(logs).then(() => this.set({ block: Number(msg.block) }));
+        void this.ingest(logs, Number(msg.block)).then(() => this.set({ block: Number(msg.block) }));
       }
       if (msg.type === "event" && ["Goal", "RedCard", "OwnGoal"].includes(msg.item.kind)) {
         this.set({ moment: { feed: msg.item, shownAt: Date.now() } });
@@ -169,8 +187,18 @@ export class Store {
     this.set({ claimable });
   }
 
-  /** Applies contract logs once each (the poller and our own receipts may both deliver them). */
-  async ingest(logs: Log[]) {
+  private ingestTail: Promise<unknown> = Promise.resolve();
+
+  /** Applies contract logs once each (the poller and our own receipts may both deliver them).
+   *  Calls run one after another so a slow batch can never overwrite a newer one. `head` is the
+   *  chain head the logs came with; it dates older logs (a backlog) by their block. */
+  ingest(logs: Log[], head?: number) {
+    const run = this.ingestTail.then(() => this.ingestNow(logs, head));
+    this.ingestTail = run.catch(() => undefined);
+    return run;
+  }
+
+  private async ingestNow(logs: Log[], head?: number) {
     const parsed = parseEventLogs({ abi: this.ctx.config.abi, logs }) as any[];
     const fresh = parsed.filter((l) => {
       const k = `${l.transactionHash}:${l.logIndex}`;
@@ -185,6 +213,7 @@ export class Store {
     let trades = this.state.trades;
     let chainEvents = this.state.chainEvents;
     const now = Date.now();
+    const at = (block: bigint) => (head ? now - Math.max(0, head - Number(block)) * 400 : now);
     const touchedClaims = new Set<number>();
     const touchedBalances = new Set<number>();
     let moment = this.state.moment;
@@ -195,8 +224,19 @@ export class Store {
         const id = Number(l.args.playerId);
         const p = players[id];
         if (p) {
-          const history = [...p.history, { t: now, price: l.args.newPrice as bigint }].slice(-HISTORY);
-          players[id] = { ...p, supply: l.args.newSupply, price: l.args.newPrice, history };
+          const t = at(l.blockNumber);
+          const history = [...p.history, { t, price: l.args.newPrice as bigint }].sort((x, y) => x.t - y.t).slice(-HISTORY);
+          // A backlog trade older than anything we had becomes the reference price for the % change.
+          const openPrice = t < p.history[0].t ? (l.args.newPrice as bigint) : p.openPrice;
+          // Supply and price only move forward: an older log never overwrites a newer state.
+          const newer = t >= p.history[p.history.length - 1].t;
+          players[id] = {
+            ...p,
+            supply: newer ? l.args.newSupply : p.supply,
+            price: newer ? l.args.newPrice : p.price,
+            openPrice,
+            history,
+          };
         }
         const trader = (l.args.trader as string).toLowerCase();
         const mine = trader === this.me;
@@ -204,7 +244,7 @@ export class Store {
         trades = [
           {
             key,
-            t: now,
+            t: at(l.blockNumber),
             playerId: id,
             trader: l.args.trader,
             isBuy: l.args.isBuy,
@@ -220,7 +260,7 @@ export class Store {
         const playerId = Number(l.args.playerId);
         const ev: ChainEvent = {
           key,
-          t: now,
+          t: at(l.blockNumber),
           matchId: Number(l.args.matchId),
           playerId,
           kind: EVENT_KINDS[Number(l.args.kind)],
@@ -231,8 +271,25 @@ export class Store {
           txHash: l.transactionHash,
         };
         if (ev.dividend > 0n) {
-          const heldAtSnap = await read<bigint>(this.ctx, "balanceAt", [BigInt(playerId), this.ctx.account.address, ev.snapshotBlock]);
-          ev.myShare = ev.eligibleSupply > 0n ? (heldAtSnap * ev.dividend) / ev.eligibleSupply : 0n;
+          // Everyone we have seen trade this player is a candidate holder; ask the chain what
+          // each held at the snapshot block and split the dividend the same way the contract does.
+          const recent = now - ev.t < 120_000; // older goals: only our own share matters
+          const candidates = [
+            ...new Set([this.me, ...(recent ? trades : []).filter((t) => t.playerId === playerId).map((t) => t.trader.toLowerCase())]),
+          ];
+          const held = await Promise.all(
+            candidates.map((a) => read<bigint>(this.ctx, "balanceAt", [BigInt(playerId), a, ev.snapshotBlock])),
+          );
+          ev.earners = candidates
+            .map((a, i) => ({
+              address: a,
+              share: ev.eligibleSupply > 0n ? (held[i] * ev.dividend) / ev.eligibleSupply : 0n,
+              bot: this.bots.has(a),
+              mine: a === this.me,
+            }))
+            .filter((e) => e.share > 0n)
+            .sort((x, y) => (y.share > x.share ? 1 : y.share < x.share ? -1 : 0));
+          ev.myShare = ev.earners.find((e) => e.mine)?.share ?? 0n;
           touchedClaims.add(playerId);
         }
         ev.myHeldNow = balances[playerId] || 0n;
