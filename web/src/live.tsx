@@ -329,8 +329,9 @@ export function Leaderboard({ store, rows, limit = 8, big }: { store: Store; row
 export function useStandings(store: Store) {
   const stakes = useStore(store, (s) => s.stakes);
   const pools = useStore(store, (s) => s.pools);
+  const round = useStore(store, (s) => s.server?.round);
   const [rows, setRows] = useState(() => store.standings());
-  useEffect(() => setRows(store.standings()), [store, stakes, pools]);
+  useEffect(() => setRows(store.standings()), [store, stakes, pools, round]);
   return rows;
 }
 

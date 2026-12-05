@@ -295,7 +295,10 @@ export class Store {
   /** Everyone's result so far, from the logs: what they put in and what came back. */
   standings(): Standing[] {
     const by = new Map<string, Standing>();
+    // Market ids are round << 32 | number: the leaderboard covers the round being played.
+    const round = this.state.server?.round;
     for (const [id, users] of Object.entries(this.state.stakes)) {
+      if (round !== undefined && BigInt(id) >> 32n !== BigInt(round)) continue;
       const pool = this.state.pools[id];
       if (!pool || (pool.state !== "resolved" && pool.state !== "void")) continue;
       for (const [a, s] of Object.entries(users)) {
