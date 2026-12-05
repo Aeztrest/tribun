@@ -323,3 +323,45 @@ export function Qr({ url, size = 160 }: { url: string; size?: number }) {
   }, [url, size]);
   return src ? <img src={src} width={size} height={size} alt={`QR: ${url}`} className="rounded-xl bg-white p-1.5" /> : null;
 }
+
+// ---- Per-player match events ----------------------------------------------------------------
+
+export type EventCounts = Record<number, Partial<Record<"Goal" | "Assist" | "Save" | "YellowCard" | "RedCard", number>>>;
+
+/** How many goals, assists, saves and cards each player has so far (from the server feed). */
+export function countEvents(feed: { player: number; kind: string }[] | undefined): EventCounts {
+  const out: EventCounts = {};
+  for (const f of feed ?? []) {
+    const k = f.kind as keyof EventCounts[number];
+    if (!["Goal", "Assist", "Save", "YellowCard", "RedCard"].includes(k)) continue;
+    (out[f.player] ??= {})[k] = ((out[f.player] ??= {})[k] ?? 0) + 1;
+  }
+  return out;
+}
+
+/** Compact chips: "2 gol · 1 asist" and card marks. Nothing when the player has no events. */
+export function EventChips({ c, className }: { c?: EventCounts[number]; className?: string }) {
+  if (!c) return null;
+  const parts: [string, number | undefined, string][] = [
+    ["gol", c.Goal, "text-gold"],
+    ["asist", c.Assist, "text-blue-300"],
+    ["kurtarış", c.Save, "text-sky-300"],
+  ];
+  return (
+    <span className={cx("inline-flex items-center gap-1.5 text-[11px] font-semibold", className)}>
+      {parts
+        .filter(([, v]) => v)
+        .map(([label, v, color]) => (
+          <span key={label} className={color}>
+            {v} {label}
+          </span>
+        ))}
+      {Array.from({ length: c.YellowCard ?? 0 }).map((_, i) => (
+        <span key={`y${i}`} className="inline-block h-3 w-2 rounded-[2px] bg-yellow-400" title="Sarı kart" />
+      ))}
+      {Array.from({ length: c.RedCard ?? 0 }).map((_, i) => (
+        <span key={`r${i}`} className="inline-block h-3 w-2 rounded-[2px] bg-red-600" title="Kırmızı kart" />
+      ))}
+    </span>
+  );
+}

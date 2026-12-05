@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { KIND_TR, mon, short } from "./chain";
 import { useStore, type ChainEvent, type Store } from "./store";
 import { changePct } from "./ui";
-import { CountUp, Flash, Jersey, Pitch, Qr, Scorebug, Spark } from "./components";
+import { countEvents, CountUp, EventChips, Flash, Jersey, Pitch, Qr, Scorebug, Spark } from "./components";
 import { cardFx, enableSound, goalFx, isSoundOn } from "./fx";
 import { Badge, Button, Card, CardHeader, Change, cx, LiveDot } from "./ui/kit";
 
@@ -38,6 +38,7 @@ export function BigScreen({ store }: { store: Store }) {
   const tps = buckets.slice(-5).reduce((a, b) => a + b.bot + b.human, 0) / 5;
   const peak = Math.max(4, ...buckets.map((b) => b.bot + b.human));
   const humans = new Set(s.trades.filter((t) => !t.bot).map((t) => t.trader.toLowerCase())).size;
+  const events = countEvents(s.server?.feed);
   const goals = s.chainEvents.filter((e) => e.kind === "Goal" && now - e.t < WINDOW * 1000);
   const oracleMs = (s.server?.feed || []).map((f) => f.ms).filter((x): x is number => typeof x === "number");
   const medianMs = oracleMs.length ? [...oracleMs].sort((a, b) => a - b)[Math.floor(oracleMs.length / 2)] : null;
@@ -90,7 +91,7 @@ export function BigScreen({ store }: { store: Store }) {
             [
               ["İşlem / sn", tps.toFixed(1), "text-up"],
               ["Oracle onayı", medianMs !== null ? `${medianMs} ms` : "–", ""],
-              ["Blok", `#${s.block.toLocaleString("tr-TR")}`, ""],
+              ["Katılımcı", String(humans), ""],
               ["Ödül havuzu", <><CountUp value={n(s.pool ?? 0n)} digits={2} /> MON</>, "text-gold"],
             ] as [string, React.ReactNode, string][]
           ).map(([k, v, c]) => (
@@ -152,7 +153,7 @@ export function BigScreen({ store }: { store: Store }) {
             <Card className="flex flex-col overflow-hidden">
               <CardHeader
                 title="İşlem hacmi"
-                sub="Saniye başına işlem · son 60 sn"
+                sub={`Saniye başına işlem · son 60 sn · toplam ${s.trades.length.toLocaleString("tr-TR")} işlem`}
                 right={
                   <div className="flex gap-3 text-[11px] text-zinc-400">
                     <span className="flex items-center gap-1.5">
@@ -204,8 +205,11 @@ export function BigScreen({ store }: { store: Store }) {
                     <span className="text-center text-sm font-bold tabular-nums text-ink-2">{r + 1}</span>
                     <Jersey player={p} match={match} size={30} />
                     <span className="min-w-0">
-                      <span className="block truncate text-[15px] font-semibold" lang="en">
-                        {p.name}
+                      <span className="flex items-center gap-2">
+                        <span className="truncate text-[15px] font-semibold" lang="en">
+                          {p.name}
+                        </span>
+                        <EventChips c={events[p.id]} />
                       </span>
                       <span className="mt-1 flex items-center gap-2">
                         <span className="h-1 w-24 overflow-hidden rounded-full bg-surface-2">
@@ -226,17 +230,35 @@ export function BigScreen({ store }: { store: Store }) {
               })}
             </div>
           </Card>
-          <Card className="flex items-center gap-5 p-4">
-            <Qr url={joinUrl} size={124} />
+          <Card className="grid grid-cols-[auto_1fr] gap-5 p-4">
+            <div className="flex flex-col items-center gap-2">
+              <Qr url={joinUrl} size={124} />
+              <div className="text-center text-xs text-ink-2">Ücretsiz 0,2 MON</div>
+            </div>
             <div className="min-w-0">
-              <div className="text-2xl font-bold tracking-tight">Telefonundan katıl</div>
-              <div className="mt-0.5 truncate text-lg font-semibold text-blue-300">{joinUrl.replace(/^https?:\/\//, "").replace(/\/$/, "")}</div>
-              <div className="mt-2 text-sm text-zinc-400">Ücretsiz 0,2 testnet MON · cüzdan kurulumu yok</div>
-              <div className="mt-1 text-sm">
-                <span className="text-ink-2">Dağıtılan temettü </span>
-                <span className="font-semibold text-gold">{mon(paid, 3)} MON</span>
+              <div className="text-xl font-bold tracking-tight">Telefonundan katıl</div>
+              <div className="truncate text-base font-semibold text-blue-300">{joinUrl.replace(/^https?:\/\//, "").replace(/\/$/, "")}</div>
+              <ol className="mt-3 space-y-1.5 text-sm">
+                {[
+                  ["Oyuncu hissesi al", "fiyat talep arttıkça yükselir"],
+                  ["Gol olsun", "havuzun %5'i hissedarlara, saniyeler içinde"],
+                  ["Geç kalan kazanamaz", `golden ${store.ctx.config.snapshotDelay * 0.4} sn önceki hisse sayılır`],
+                ].map(([a, b], i) => (
+                  <li key={a} className="flex gap-2.5">
+                    <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-accent text-[11px] font-bold text-white">{i + 1}</span>
+                    <span className="min-w-0 truncate">
+                      <b className="font-semibold">{a}</b> <span className="text-ink-2">· {b}</span>
+                    </span>
+                  </li>
+                ))}
+              </ol>
+              <div className="mt-3 flex items-center justify-between text-xs">
+                <span>
+                  <span className="text-ink-2">Dağıtılan temettü </span>
+                  <span className="font-semibold text-gold">{mon(paid, 3)} MON</span>
+                </span>
+                {match.credit && <span className="text-zinc-600">{match.credit}</span>}
               </div>
-              {match.credit && <div className="mt-1 text-[11px] text-zinc-600">{match.credit}</div>}
             </div>
           </Card>
         </div>

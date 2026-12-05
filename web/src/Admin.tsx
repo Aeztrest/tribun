@@ -91,6 +91,45 @@ export function Admin({ store }: { store: Store }) {
               </div>
             </div>
           </Card>
+
+          <Card className="overflow-hidden">
+            <CardHeader title="Sunum akışı" sub="Yaklaşık 4 dakika" />
+            <div className="grid gap-0 divide-line md:grid-cols-2 md:divide-x">
+              <ol className="space-y-2 p-4 text-sm">
+                {[
+                  "Büyük ekranı aç, Sesi aç'a bas",
+                  "Hızı 30x yap, Maçı başlat",
+                  "Seyirci QR'ı okutup hisse alsın (~1 dk)",
+                  "Gole sar, hızı 2x–4x'e düşür: atak ağır çekimde",
+                  "Gol: kazananlar ve geç kalanlar ekranda",
+                  "Mbappé 80' ve 81': art arda iki temettü",
+                ].map((step, i) => (
+                  <li key={step} className="flex gap-2.5">
+                    <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-surface-2 text-[11px] font-bold text-zinc-300">{i + 1}</span>
+                    <span className="text-zinc-300">{step}</span>
+                  </li>
+                ))}
+              </ol>
+              <ul className="divide-y divide-line border-t border-line md:border-t-0">
+                {match.events
+                  .filter((e) => e.kind === "Goal")
+                  .map((e) => {
+                    const done = (s.server?.feed ?? []).some((f) => f.kind === "Goal" && f.player === e.player && f.minute === e.minute);
+                    const p = match.players.find((x) => x.id === e.player)!;
+                    return (
+                      <li key={`${e.minute}-${e.player}`} className={cx("flex items-center gap-3 px-4 py-2 text-sm", done && "opacity-45")}>
+                        <span className="w-10 font-bold tabular-nums text-gold">{e.minute}'</span>
+                        <span className="h-3.5 w-1 rounded-full" style={{ background: match[p.team].color }} />
+                        <span className="flex-1 truncate" lang="en">
+                          {p.name}
+                        </span>
+                        {done && <Badge tone="up">oldu</Badge>}
+                      </li>
+                    );
+                  })}
+              </ul>
+            </div>
+          </Card>
         </div>
 
         <div className="space-y-4">

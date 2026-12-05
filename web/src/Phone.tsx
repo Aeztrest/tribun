@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api, errorText, KIND_TR, mon, short, writeTimed, type Player } from "./chain";
 import { buyTotal, sellPayout, useStore, type Store } from "./store";
 import { changePct } from "./ui";
-import { CountUp, Flash, Jersey, onPitch, Pitch, Scorebug, Spark, useMatchTime } from "./components";
+import { countEvents, CountUp, EventChips, Flash, Jersey, onPitch, Pitch, Scorebug, Spark, useMatchTime } from "./components";
 import { cardFx, coin, enableSound, goalFx } from "./fx";
 import { Badge, Button, Card, CardHeader, Change, cx, Empty, LiveDot, Sheet, Stat, Tabs } from "./ui/kit";
 
@@ -217,6 +217,7 @@ function Market({
     return { heat, volume, total };
   }, [s.trades, now]);
 
+  const events = countEvents(s.server?.feed);
   const list = match.players
     .filter((p) => filter === "all" || (filter === "mine" ? (s.balances[p.id] || 0n) > 0n : p.team === filter))
     .map((p) => ({ p, st: s.players[p.id], live: onPitch(store.track, p.id, t) }))
@@ -315,8 +316,11 @@ function Market({
                     </span>
                     {hot && <Badge tone="gold">Sıcak</Badge>}
                   </div>
-                  <div className="mt-0.5 text-xs text-ink-2">
-                    {p.pos} · {match[p.team].short} · {live ? "sahada" : "yedek"}
+                  <div className="mt-0.5 flex items-center gap-2 text-xs text-ink-2">
+                    <span>
+                      {p.pos} · {match[p.team].short} · {live ? "sahada" : "yedek"}
+                    </span>
+                    <EventChips c={events[p.id]} />
                   </div>
                 </div>
                 <div className="text-right">
@@ -343,11 +347,44 @@ function Market({
         })}
         {!list.length && <Empty title="Burada oyuncu yok">{filter === "mine" ? "Henüz hissen yok. Bir oyuncu seçip al." : null}</Empty>}
       </div>
-      <p className="px-2 text-center text-[11px] leading-relaxed text-ink-2">
-        Temettü, olaydan {store.ctx.config.snapshotDelay} blok (~{store.ctx.config.snapshotDelay * 0.4} sn) önce hissesi olanlara dağıtılır. Testnet MON; gerçek para
-        değildir.
-      </p>
+      <HowItWorks store={store} />
     </>
+  );
+}
+
+/** Short rules plus a link to the contract, so it is clear everything runs on chain. */
+function HowItWorks({ store }: { store: Store }) {
+  const { snapshotDelay, explorer, address, chainName } = store.ctx.config;
+  const rows: [string, string][] = [
+    ["Fiyat", "Her alımda yükselir, her satışta düşer (bonding curve). %3 ücret ödül havuzuna gider."],
+    ["Temettü", "Ödül havuzundan: gol %5 · asist %3 · kurtarış %1. Olayı yapan oyuncunun hissedarlarına, hisseleri oranında."],
+    ["10 sn kuralı", `Pay, olaydan ${snapshotDelay} blok (~${snapshotDelay * 0.4} sn) önceki bakiyeye göre. Golü görüp sonra alan kazanamaz.`],
+  ];
+  return (
+    <Card className="overflow-hidden">
+      <CardHeader title="Nasıl çalışır" sub={`${chainName} · testnet MON, gerçek para değildir`} />
+      <dl className="divide-y divide-line">
+        {rows.map(([k, v]) => (
+          <div key={k} className="grid grid-cols-[92px_1fr] gap-3 px-4 py-2.5 text-xs">
+            <dt className="font-semibold text-zinc-200">{k}</dt>
+            <dd className="leading-relaxed text-ink-2">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      {explorer && (
+        <a
+          href={`${explorer}/address/${address}`}
+          target="_blank"
+          rel="noreferrer"
+          className="flex items-center justify-between border-t border-line px-4 py-2.5 text-xs text-blue-300 hover:bg-white/[0.03]"
+        >
+          <span>Kontratı explorer'da gör</span>
+          <span className="font-mono text-ink-2">
+            {address.slice(0, 6)}…{address.slice(-4)} ↗
+          </span>
+        </a>
+      )}
+    </Card>
   );
 }
 
