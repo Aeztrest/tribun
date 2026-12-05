@@ -53,6 +53,9 @@ export function Admin({ store }: { store: Store }) {
           <Button size="sm" variant="ghost" onClick={() => (location.hash = "#/big")}>
             Büyük ekran
           </Button>
+          <Button size="sm" variant="ghost" onClick={() => (location.hash = "#/demo")}>
+            Açılış
+          </Button>
         </div>
       </div>
 
@@ -93,23 +96,46 @@ export function Admin({ store }: { store: Store }) {
           </Card>
 
           <Card className="overflow-hidden">
-            <CardHeader title="Sunum akışı" sub="Yaklaşık 4 dakika" />
+            <CardHeader
+              title="Sunum akışı"
+              sub="Tek tıkla: hazırla, başlat, gole sar"
+              right={
+                <Segmented
+                  value={s.server?.director ? "on" : "off"}
+                  onChange={(v) => void control("director", v === "on")}
+                  options={[
+                    { value: "on", label: "Yönetmen açık" },
+                    { value: "off", label: "Kapalı" },
+                  ]}
+                />
+              }
+            />
             <div className="grid gap-0 divide-line md:grid-cols-2 md:divide-x">
-              <ol className="space-y-2 p-4 text-sm">
-                {[
-                  "Büyük ekranı aç, Sesi aç'a bas",
-                  "Hızı 30x yap, Maçı başlat",
-                  "Seyirci QR'ı okutup hisse alsın (~1 dk)",
-                  "Gole sar, hızı 2x–4x'e düşür: atak ağır çekimde",
-                  "Gol: kazananlar ve geç kalanlar ekranda",
-                  "Mbappé 80' ve 81': art arda iki temettü",
-                ].map((step, i) => (
-                  <li key={step} className="flex gap-2.5">
-                    <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-surface-2 text-[11px] font-bold text-zinc-300">{i + 1}</span>
-                    <span className="text-zinc-300">{step}</span>
-                  </li>
+              <div className="space-y-2 p-4">
+                {(
+                  [
+                    ["1", "Hazırla", "Yeni maç · botlar açık · 30x · yönetmen", () => control("prepare"), false],
+                    ["2", "Başlat", "Açılış: #/demo, sonra büyük ekran", () => control("start"), st === "live"],
+                    ["3", "Sonraki gole sar", "8 sn hızlı, sonra ağır çekim atak", () => control("skip", 20), !nextGoal],
+                  ] as [string, string, string, () => void, boolean][]
+                ).map(([n, label, hint, fn, off]) => (
+                  <button
+                    key={n}
+                    disabled={off || pending !== null}
+                    onClick={fn}
+                    className="flex w-full items-center gap-3 rounded-lg bg-surface-2 px-3 py-2.5 text-left transition hover:bg-[#2a3749] disabled:opacity-40"
+                  >
+                    <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent text-sm font-bold text-white">{n}</span>
+                    <span>
+                      <span className="block text-sm font-semibold">{label}</span>
+                      <span className="block text-xs text-ink-2">{hint}</span>
+                    </span>
+                  </button>
                 ))}
-              </ol>
+                <p className="pt-1 text-xs text-ink-2">
+                  Yönetmen açıkken maç seçili hızda akar; her golden ~10 sn önce 2x'e iner, golden sonra hızlanır.
+                </p>
+              </div>
               <ul className="divide-y divide-line border-t border-line md:border-t-0">
                 {match.events
                   .filter((e) => e.kind === "Goal")
@@ -190,7 +216,7 @@ export function Admin({ store }: { store: Store }) {
                   onClick={() => control("speed", v)}
                   className={cx(
                     "h-9 rounded-lg text-sm font-semibold tabular-nums ring-1 ring-inset transition",
-                    s.server?.speed === v ? "bg-zinc-100 text-zinc-950 ring-zinc-100" : "bg-white/5 text-zinc-300 ring-white/10 hover:bg-white/10",
+                    (s.server?.cruise ?? s.server?.speed) === v ? "bg-zinc-100 text-zinc-950 ring-zinc-100" : "bg-white/5 text-zinc-300 ring-white/10 hover:bg-white/10",
                   )}
                 >
                   {v}x

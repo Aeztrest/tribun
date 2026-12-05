@@ -112,10 +112,8 @@ sıradakine geçer; telefonların işlemleri de sunucunun `/api/rpc` vekilinden 
 
 ## Demo akışı (3 dk)
 
-1. Telefon ekranında golcüden 5 hisse al; onay süresi ms olarak görünür.
-2. `#/admin` → **Sonraki golden 20 sn önceye atla**.
-3. GOL: tam ekran bildirim, temettü payın, büyük ekranda işlem/sn sıçraması.
-4. Golden sonra alan botlar o golden 0 alır: adalet kuralı.
+Ayrıntılı konuşma metni: [DEMO.md](DEMO.md). Kısaca: panelde **Hazırla** → projektörde `#/demo` (dönen telefon,
+sesli açılış) → **Başlat** → `#/big` → **Sonraki gole sar** (yönetmen golden ~10 sn önce ağır çekime geçer).
 
 ## Notlar
 

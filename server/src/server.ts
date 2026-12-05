@@ -55,7 +55,29 @@ const state = {
   feed: [] as FeedItem[],
   nextIndex: 0,
   busy: false,
+  // Director: cruise at `cruise`, drop to SLOW just before each goal and hold it for the celebration.
+  director: false,
+  cruise: Number(process.env.SPEED || 30),
+  slowmo: false,
+  lastGoalAt: -1e9,
 };
+const SLOW = 2; // game seconds per real second during the build-up to a goal
+const SLOW_BEFORE = 20; // game seconds before a goal (~10 s on screen)
+const SLOW_AFTER = 12; // game seconds after it (~6 s on screen)
+
+/** Speed the director wants right now. */
+function direct() {
+  if (!state.director) return;
+  const next = match.events.slice(state.nextIndex).find((e) => e.kind === "Goal");
+  const near = next !== undefined && eventAt(next) - state.clock <= SLOW_BEFORE;
+  const after = state.clock - state.lastGoalAt < SLOW_AFTER;
+  const slow = near || after;
+  if (slow !== state.slowmo || state.speed !== (slow ? SLOW : state.cruise)) {
+    state.slowmo = slow;
+    state.speed = slow ? SLOW : state.cruise;
+    broadcast();
+  }
+}
 
 const bots = new Bots(Number(process.env.BOTS ?? (NETWORK === "localhost" ? 20 : 0)), () => state.status === "live");
 
@@ -104,7 +126,7 @@ async function newMatch() {
     functionName: "createMatch",
     args: [BigInt(id), match.players.map((p) => BigInt(p.id))],
   });
-  Object.assign(state, { matchId: id, status: "pre", clock: 0, score: { home: 0, away: 0 }, feed: [], nextIndex: 0 });
+  Object.assign(state, { matchId: id, status: "pre", clock: 0, score: { home: 0, away: 0 }, feed: [], nextIndex: 0, lastGoalAt: -1e9, slowmo: false });
   broadcast();
 }
 
@@ -122,7 +144,10 @@ async function postNext() {
   const player = playersById.get(spec.player)!;
   const item: FeedItem = { ...spec, team: player.team, playerName: player.name };
   state.nextIndex++;
-  if (spec.kind === "Goal") state.score[player.team]++;
+  if (spec.kind === "Goal") {
+    state.score[player.team]++;
+    state.lastGoalAt = eventAt(spec);
+  }
   if (spec.kind === "OwnGoal") state.score[player.team === "home" ? "away" : "home"]++;
   state.feed.unshift(item);
   broadcast({ type: "event", item });
@@ -153,6 +178,7 @@ async function postNext() {
 
 async function tick(dtSeconds: number) {
   if (state.status !== "live") return;
+  direct();
   state.clock += dtSeconds * state.speed;
   if (!state.busy && state.nextIndex < match.events.length && eventAt(match.events[state.nextIndex]) <= state.clock) {
     state.busy = true;
@@ -179,7 +205,9 @@ async function tick(dtSeconds: number) {
 function skipToNextGoal(leadRealSeconds = 20) {
   const next = match.events.slice(state.nextIndex).find((e) => e.kind === "Goal");
   if (!next) return;
-  state.clock = Math.max(state.clock, eventAt(next) - leadRealSeconds * state.speed);
+  // With the director on: a few seconds of cruising, then the slow build-up.
+  const lead = state.director ? SLOW_BEFORE + 8 * state.cruise : leadRealSeconds * state.speed;
+  state.clock = Math.max(state.clock, eventAt(next) - lead);
 }
 
 // ---- Faucet for the browser wallets ---------------------------------------------------
@@ -354,7 +382,18 @@ const server = http.createServer(async (req, res) => {
       if (action === "start") await start();
       else if (action === "pause" && state.status === "live") state.status = "paused";
       else if (action === "resume" && state.status === "paused") state.status = "live";
-      else if (action === "speed" && Number(value) > 0) state.speed = Number(value);
+      else if (action === "speed" && Number(value) > 0) {
+        state.cruise = Number(value);
+        if (!state.slowmo) state.speed = state.cruise;
+      } else if (action === "director") {
+        state.director = Boolean(value);
+        if (!state.director) Object.assign(state, { slowmo: false, speed: state.cruise });
+      } else if (action === "prepare") {
+        // One click before the talk: fresh match, bots on, cruise 30x, director on.
+        await newMatch();
+        bots.setEnabled(true);
+        Object.assign(state, { director: true, cruise: 30, speed: 30, slowmo: false });
+      }
       else if (action === "skip") skipToNextGoal(Number(value) || 20);
       else if (action === "new") await newMatch();
       else if (action === "bots") bots.setEnabled(Boolean(value));

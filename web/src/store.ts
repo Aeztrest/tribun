@@ -18,6 +18,9 @@ export type ServerState = {
   feed: FeedItem[];
   nextEventMinute: number | null;
   network: string;
+  director?: boolean;
+  slowmo?: boolean;
+  cruise?: number;
 };
 
 export type FeedItem = {

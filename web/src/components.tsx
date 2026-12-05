@@ -135,6 +135,7 @@ export function Scorebug({ match, server, store, size = "md" }: { match: MatchDa
           <span className="h-4 w-1 rounded-full" style={{ background: match.away.color }} />
         </div>
         <div className={cx("flex items-center gap-1.5 text-xs font-semibold tabular-nums", st === "live" ? "text-rose-300" : "text-ink-2")}>
+          {server?.slowmo && st === "live" && <span className="rounded bg-gold/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-gold">Ağır çekim</span>}
           {st === "live" && <LiveDot />}
           {st === "ended" && match.result ? <span className="text-gold">{match.result}</span> : clockText}
           {st === "paused" && <span>· {STATUS[st]}</span>}
@@ -167,6 +168,9 @@ export function Scorebug({ match, server, store, size = "md" }: { match: MatchDa
             {st === "pre" ? STATUS.pre : `${String(Math.floor(clock / 60)).padStart(2, "0")}:${String(Math.floor(clock % 60)).padStart(2, "0")}`}
             {st !== "live" && st !== "pre" && <span className="text-ink-2">· {STATUS[st]}</span>}
           </div>
+          {server?.slowmo && st === "live" && (
+            <div className="mt-1 animate-pulse rounded bg-gold/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.18em] text-gold">Ağır çekim · atak</div>
+          )}
         </div>
         {team("away")}
       </div>

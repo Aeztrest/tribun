@@ -5,6 +5,7 @@ import { Store } from "./store";
 import { Phone } from "./Phone";
 import { BigScreen } from "./BigScreen";
 import { Admin } from "./Admin";
+import { Demo } from "./Demo";
 import "./styles.css";
 import "@fontsource/bebas-neue/400.css";
 import "@fontsource-variable/inter";
@@ -56,6 +57,7 @@ function App() {
     );
   if (hash.startsWith("#/big")) return <BigScreen store={store} />;
   if (hash.startsWith("#/admin")) return <Admin store={store} />;
+  if (hash.startsWith("#/demo")) return <Demo store={store} />;
   return <Phone store={store} />;
 }
 

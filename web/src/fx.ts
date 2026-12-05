@@ -99,3 +99,66 @@ export function cardFx() {
   whistle(2);
   navigator.vibrate?.([80, 40, 80]);
 }
+
+// ---- Presentation sounds (all synthesised) --------------------------------------------------
+
+function tone(freq: number, at: number, dur: number, gain: number, type: OscillatorType = "sine", toFreq?: number) {
+  if (!soundOn || !ctx) return;
+  const ac = ctx;
+  const o = ac.createOscillator();
+  const g = ac.createGain();
+  const t0 = ac.currentTime + at;
+  o.type = type;
+  o.frequency.setValueAtTime(freq, t0);
+  if (toFreq) o.frequency.exponentialRampToValueAtTime(toFreq, t0 + dur);
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(gain, t0 + 0.012);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  o.connect(g).connect(ac.destination);
+  o.start(t0);
+  o.stop(t0 + dur + 0.05);
+}
+
+/** Air rushing past: filtered noise sweeping up then down, for the phone spinning in. */
+export function whoosh(seconds = 1.3, peak = 0.35) {
+  if (!soundOn || !ctx) return;
+  const ac = ctx;
+  const src = ac.createBufferSource();
+  src.buffer = noiseBuffer(ac, seconds);
+  const band = ac.createBiquadFilter();
+  band.type = "bandpass";
+  band.Q.value = 1.2;
+  const t0 = ac.currentTime;
+  band.frequency.setValueAtTime(300, t0);
+  band.frequency.exponentialRampToValueAtTime(2400, t0 + seconds * 0.55);
+  band.frequency.exponentialRampToValueAtTime(500, t0 + seconds);
+  const g = ac.createGain();
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(peak, t0 + seconds * 0.5);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + seconds);
+  src.connect(band).connect(g).connect(ac.destination);
+  src.start();
+}
+
+/** Deep landing hit. */
+export function thud() {
+  tone(140, 0, 0.45, 0.6, "sine", 45);
+  tone(70, 0, 0.6, 0.35, "triangle", 35);
+}
+
+/** Bright two-note chime (a "ready" sound). */
+export function chime() {
+  tone(880, 0, 0.6, 0.18);
+  tone(1320, 0.09, 0.8, 0.14);
+  tone(1760, 0.18, 0.9, 0.08);
+}
+
+/** Short tick for words and chips appearing. */
+export function tick(pitch = 1) {
+  tone(1800 * pitch, 0, 0.06, 0.08, "square", 900 * pitch);
+}
+
+/** Soft bubble pop. */
+export function pop() {
+  tone(420, 0, 0.14, 0.2, "sine", 900);
+}
