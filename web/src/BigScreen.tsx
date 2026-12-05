@@ -67,7 +67,7 @@ export function BigScreen({ store }: { store: Store }) {
     if (lastCard && Date.now() - lastCard.t < 3000) cardFx();
   }, [lastCard?.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const joinUrl = `${location.origin}/`;
+  const joinUrl = import.meta.env.VITE_PUBLIC_URL || `${location.origin}/`;
   const ticker = s.trades.slice(0, 16);
 
   return (

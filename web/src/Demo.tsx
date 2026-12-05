@@ -31,7 +31,7 @@ export function Demo({ store }: { store: Store }) {
   const last = useStore(store, (x) => x.chainEvents.find((e) => e.kind === "Goal"));
   const seen = useRef<string | null>(null);
   const timers = useRef<number[]>([]);
-  const joinUrl = `${location.origin}${location.pathname}`;
+  const joinUrl = import.meta.env.VITE_PUBLIC_URL || `${location.origin}${location.pathname}`;
 
   const later = (ms: number, fn: () => void) => timers.current.push(window.setTimeout(fn, ms));
   useEffect(() => () => timers.current.forEach(clearTimeout), []);
