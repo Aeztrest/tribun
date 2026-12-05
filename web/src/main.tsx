@@ -39,8 +39,21 @@ function App() {
       .catch((e) => setError(String(e?.message || e)));
   }, []);
 
-  if (error) return <div className="loading">Bağlanılamadı: {error}</div>;
-  if (!store) return <div className="loading"><b>TRİBÜN</b><span>stadyuma giriliyor…</span></div>;
+  if (error)
+    return (
+      <div className="flex h-dvh flex-col items-center justify-center gap-2 px-6 text-center">
+        <div className="text-lg font-bold">Sunucuya bağlanılamadı</div>
+        <div className="max-w-sm text-sm text-zinc-500">{error}</div>
+        <div className="text-xs text-zinc-600">Sunucu uykudaysa 30 sn içinde uyanır; sayfayı yenileyin.</div>
+      </div>
+    );
+  if (!store)
+    return (
+      <div className="flex h-dvh flex-col items-center justify-center gap-3">
+        <div className="flex size-12 animate-pulse items-center justify-center rounded-2xl bg-accent text-xl font-black text-white">T</div>
+        <div className="text-sm text-zinc-500">Tribün yükleniyor…</div>
+      </div>
+    );
   if (hash.startsWith("#/big")) return <BigScreen store={store} />;
   if (hash.startsWith("#/admin")) return <Admin store={store} />;
   return <Phone store={store} />;

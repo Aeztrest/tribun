@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
 import type { MatchData, Player } from "./chain";
-import { mon } from "./chain";
-import { ballAt, displayClock, eventAt, H, liveClock, matchEnd, phaseAt, playersAt, shirtNumber, trackBall, trackMen, W } from "./pitch";
+import { ballAt, displayClock, eventAt, H, liveClock, matchEnd, phaseAt, playersAt, shirtNumber, trackBall, trackMen, W, type Track } from "./pitch";
 import { useStore, type ServerState, type Store } from "./store";
+import { cx, LiveDot } from "./ui/kit";
 
 // ---- Jersey avatar ----------------------------------------------------------------------
 
@@ -11,17 +11,16 @@ export function Jersey({ player, match, size = 40 }: { player: Player; match: Ma
   const color = match[player.team].color;
   const num = shirtNumber(player, match);
   const gk = player.pos === "GK";
-  const body = gk ? "#e9b949" : color;
   return (
-    <svg width={size} height={size} viewBox="0 0 40 40" className="jersey" aria-hidden>
+    <svg width={size} height={size} viewBox="0 0 40 40" className="shrink-0" aria-hidden>
       <path
         d="M13 4 L8 6 L2 12 L6 18 L10 15 L10 36 L30 36 L30 15 L34 18 L38 12 L32 6 L27 4 Q20 9 13 4 Z"
-        fill={body}
-        stroke="#00000055"
+        fill={gk ? "#e9b949" : color}
+        stroke="#00000066"
         strokeWidth="1"
       />
-      <path d="M13 4 Q20 9 27 4" fill="none" stroke="#ffffffaa" strokeWidth="1.5" />
-      <text x="20" y="29" textAnchor="middle" fontSize="13" fontWeight="800" fill={gk ? "#1a1200" : "#fff"} fontFamily="Bebas Neue, sans-serif">
+      <path d="M13 4 Q20 9 27 4" fill="none" stroke="#ffffff99" strokeWidth="1.4" />
+      <text x="20" y="29" textAnchor="middle" fontSize="13" fontWeight="800" fill={gk ? "#1a1200" : "#fff"} fontFamily="Inter Variable, sans-serif">
         {num}
       </text>
     </svg>
@@ -39,8 +38,7 @@ export function useCountUp(target: number, ms = 900) {
     let raf = 0;
     const step = (now: number) => {
       const p = Math.min(1, (now - start) / ms);
-      const e = 1 - Math.pow(1 - p, 3);
-      setV(a + (target - a) * e);
+      setV(a + (target - a) * (1 - Math.pow(1 - p, 3)));
       if (p < 1) raf = requestAnimationFrame(step);
       else from.current = target;
     };
@@ -55,8 +53,8 @@ export function CountUp({ value, digits = 3, ms }: { value: number; digits?: num
   return <>{v.toLocaleString("tr-TR", { minimumFractionDigits: digits, maximumFractionDigits: digits })}</>;
 }
 
-/** Wraps a value and flashes green/red when it changes. */
-export function Flash({ value, children }: { value: bigint | number; children: React.ReactNode }) {
+/** Flashes green/red when the value changes. */
+export function Flash({ value, children, className }: { value: bigint | number; children: React.ReactNode; className?: string }) {
   const prev = useRef(value);
   const [cls, setCls] = useState("");
   useEffect(() => {
@@ -66,76 +64,98 @@ export function Flash({ value, children }: { value: bigint | number; children: R
     const t = setTimeout(() => setCls(""), 700);
     return () => clearTimeout(t);
   }, [value]);
-  return <span className={`flash ${cls}`}>{children}</span>;
+  return <span className={cx("flash tabular-nums", cls, className)}>{children}</span>;
 }
 
 // ---- Sparkline ----------------------------------------------------------------------------
 
-export function Spark({ points, color, w = 80, h = 30, fill = true }: { points: number[]; color: string; w?: number; h?: number; fill?: boolean }) {
+export function Spark({ points, color, w = 80, h = 30, fill = true, className }: { points: number[]; color: string; w?: number; h?: number; fill?: boolean; className?: string }) {
   const pts = points.length > 1 ? points : [points[0] ?? 0, points[0] ?? 0];
   const lo = Math.min(...pts);
   const hi = Math.max(...pts);
   const span = hi - lo || 1;
   const xy = pts.map((v, i) => [(i / (pts.length - 1)) * w, h - 3 - ((v - lo) / span) * (h - 6)] as const);
   const d = xy.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`).join("");
-  const id = `g${color.replace("#", "")}${w}`;
+  const id = `g${color.replace("#", "")}${w}${h}`;
   return (
-    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="spark" aria-hidden>
+    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className={cx("shrink-0", className)} aria-hidden>
       <defs>
         <linearGradient id={id} x1="0" x2="0" y1="0" y2="1">
-          <stop offset="0" stopColor={color} stopOpacity="0.35" />
+          <stop offset="0" stopColor={color} stopOpacity="0.3" />
           <stop offset="1" stopColor={color} stopOpacity="0" />
         </linearGradient>
       </defs>
       {fill && <path d={`${d}L${w} ${h}L0 ${h}Z`} fill={`url(#${id})`} />}
-      <path d={d} fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+      <path d={d} fill="none" stroke={color} strokeWidth="1.75" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
     </svg>
   );
 }
 
-// ---- Scorebug ----------------------------------------------------------------------------
+// ---- Match time ---------------------------------------------------------------------------
 
-export function Scorebug({ match, server, store, big }: { match: MatchData; server?: ServerState; store: Store; big?: boolean }) {
-  const base = useStore(store, (s) => s.clockBase);
+/** Current replay time in timeline seconds, refreshed every `ms`. */
+export function useMatchTime(store: Store, ms = 1000) {
   const [, setTick] = useState(0);
   useEffect(() => {
-    const t = setInterval(() => setTick((n) => n + 1), 250);
+    const t = setInterval(() => setTick((n) => n + 1), ms);
     return () => clearInterval(t);
-  }, []);
-  // Always the current time: a stale timestamp with a fresh clock base would show the clock going back.
-  const clock = displayClock(Math.min(liveClock(base, performance.now()), matchEnd(match)), match);
-  const mm = Math.floor(clock / 60);
-  const ss = Math.floor(clock % 60);
-  const st = server?.status || "pre";
-  const label = st === "live" ? "CANLI" : st === "paused" ? "DURDU" : st === "ended" ? "MAÇ SONU" : "BAŞLAMADI";
+  }, [ms]);
+  const base = useStore(store, (s) => s.clockBase);
+  return Math.min(liveClock(base, performance.now()), matchEnd(store.ctx.config.match));
+}
+
+/** Whether a player is on the pitch at time t (needs a track; otherwise everyone counts). */
+export function onPitch(track: Track | null, id: number, t: number) {
+  if (!track) return true;
+  return Boolean(track.slots[id]?.some((s) => t >= s[0] && t < s[1]));
+}
+
+// ---- Scorebug ----------------------------------------------------------------------------
+
+const STATUS = { pre: "Başlamadı", live: "Canlı", paused: "Durdu", ended: "Maç sonu" } as const;
+
+export function Scorebug({ match, server, store, size = "md" }: { match: MatchData; server?: ServerState; store: Store; size?: "md" | "lg" }) {
+  const t = useMatchTime(store, 250);
+  const clock = displayClock(t, match);
+  const st = (server?.status || "pre") as keyof typeof STATUS;
+  const lg = size === "lg";
+  const team = (side: "home" | "away") => (
+    <div className={cx("flex min-w-0 items-center gap-2", side === "away" && "flex-row-reverse text-right")}>
+      <span className={cx("shrink-0 rounded-full", lg ? "h-8 w-1.5" : "h-5 w-1")} style={{ background: match[side].color }} />
+      <div className="min-w-0">
+        <div className={cx("font-bold tracking-wide", lg ? "text-2xl" : "text-base")}>{match[side].short}</div>
+        {lg && <div className="truncate text-xs text-zinc-500">{match[side].name}</div>}
+      </div>
+    </div>
+  );
   return (
-    <div className={`bug ${big ? "big" : ""}`}>
-      <div className="bug-team" style={{ ["--c" as any]: match.home.color }}>
-        <span className="chip" />
-        {match.home.short}
+    <div className={cx("rounded-2xl border border-line bg-surface", lg ? "px-5 py-3" : "px-3 py-2")}>
+      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3">
+        {team("home")}
+        <div className="flex flex-col items-center">
+          <div className={cx("font-display leading-none tabular-nums tracking-wider", lg ? "text-5xl" : "text-3xl")}>
+            {server?.score.home ?? 0}
+            <span className="mx-1.5 text-zinc-600">–</span>
+            {server?.score.away ?? 0}
+          </div>
+          <div className={cx("mt-1 flex items-center gap-1.5 font-semibold tabular-nums", lg ? "text-sm" : "text-[11px]", st === "live" ? "text-rose-300" : "text-zinc-500")}>
+            {st === "live" && <LiveDot />}
+            {st === "pre" ? STATUS.pre : `${String(Math.floor(clock / 60)).padStart(2, "0")}:${String(Math.floor(clock % 60)).padStart(2, "0")}`}
+            {st !== "live" && st !== "pre" && <span className="text-zinc-500">· {STATUS[st]}</span>}
+          </div>
+        </div>
+        {team("away")}
       </div>
-      <div className="bug-score">
-        <span>{server?.score.home ?? 0}</span>
-        <i>-</i>
-        <span>{server?.score.away ?? 0}</span>
-      </div>
-      <div className="bug-team away" style={{ ["--c" as any]: match.away.color }}>
-        {match.away.short}
-        <span className="chip" />
-      </div>
-      <div className={`bug-clock s-${st}`}>
-        {st === "live" && <b className="live-dot" />}
-        {st === "pre" ? label : `${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`}
-        {st !== "pre" && st !== "live" && <em>{label}</em>}
-      </div>
-      {st === "ended" && match.result && <div className="bug-result">{match.result}</div>}
+      {st === "ended" && match.result && (
+        <div className={cx("mt-2 rounded-lg bg-gold/10 py-1 text-center font-semibold text-gold", lg ? "text-sm" : "text-xs")}>{match.result}</div>
+      )}
     </div>
   );
 }
 
 // ---- Live pitch ---------------------------------------------------------------------------
 
-const KIND_LABEL: Record<string, string> = { Goal: "GOL!", Save: "KURTARIŞ", YellowCard: "SARI KART", RedCard: "KIRMIZI KART" };
+const KIND_LABEL: Record<string, string> = { Goal: "GOL", Save: "Kurtarış", YellowCard: "Sarı kart", RedCard: "Kırmızı kart" };
 
 export function Pitch({ store, height }: { store: Store; height?: number }) {
   const match = store.ctx.config.match;
@@ -181,7 +201,7 @@ export function Pitch({ store, height }: { store: Store; height?: number }) {
     return () => cancelAnimationFrame(raf);
   }, [store, tr, match]);
 
-  if (!frame) return <div className="pitch-box" />;
+  if (!frame) return <div className="aspect-[113/76] w-full rounded-xl bg-emerald-950/40" />;
   const { t, ball, men } = frame;
   const latest = feed?.[0];
   const sinceLatest = latest ? t - eventAt(latest) : Infinity;
@@ -195,13 +215,17 @@ export function Pitch({ store, height }: { store: Store; height?: number }) {
   const pad = 4;
 
   return (
-    <div className="pitch-box">
+    <div className="relative">
       {showLabel && (
-        <div className={`pitch-label k-${latest!.kind}`}>
-          {KIND_LABEL[latest!.kind]} <span lang="en">{latest!.playerName}</span>
+        <div className="pointer-events-none absolute left-1/2 top-[8%] z-10 -translate-x-1/2 animate-pop-in whitespace-nowrap rounded-lg bg-black/75 px-3 py-1.5 text-xs font-semibold text-white ring-1 ring-white/10 backdrop-blur sm:text-sm">
+          <span className={latest!.kind === "Goal" ? "text-gold" : latest!.kind === "RedCard" ? "text-down" : latest!.kind === "YellowCard" ? "text-yellow-300" : "text-sky-300"}>
+            {KIND_LABEL[latest!.kind]}
+          </span>{" "}
+          <span lang="en">{latest!.playerName}</span>
+          <span className="ml-1.5 text-zinc-400">{latest!.minute}'</span>
         </div>
       )}
-    <svg className="pitch" viewBox={`${-pad} ${-pad} ${W + pad * 2} ${H + pad * 2}`} style={height ? { height } : undefined} role="img" aria-label="Canlı maç">
+    <svg className="block h-auto w-full rounded-xl" viewBox={`${-pad} ${-pad} ${W + pad * 2} ${H + pad * 2}`} style={height ? { height } : undefined} role="img" aria-label="Canlı maç">
       <defs>
         <pattern id="stripes" width="15" height={H} patternUnits="userSpaceOnUse">
           <rect width="7.5" height={H} fill="#1f6b3a" />
@@ -271,9 +295,7 @@ export function Pitch({ store, height }: { store: Store; height?: number }) {
 export function Qr({ url, size = 160 }: { url: string; size?: number }) {
   const [src, setSrc] = useState("");
   useEffect(() => {
-    QRCode.toDataURL(url, { margin: 1, width: size * 2, color: { dark: "#0b0f1a", light: "#ffffff" } }).then(setSrc);
+    QRCode.toDataURL(url, { margin: 1, width: size * 2, color: { dark: "#09090b", light: "#ffffff" } }).then(setSrc);
   }, [url, size]);
-  return src ? <img src={src} width={size} height={size} alt={`QR: ${url}`} className="qr" /> : null;
+  return src ? <img src={src} width={size} height={size} alt={`QR: ${url}`} className="rounded-xl bg-white p-1.5" /> : null;
 }
-
-export const fmtMon = mon;
