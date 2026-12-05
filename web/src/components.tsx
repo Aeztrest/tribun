@@ -114,17 +114,41 @@ export function onPitch(track: Track | null, id: number, t: number) {
 
 const STATUS = { pre: "Başlamadı", live: "Canlı", paused: "Durdu", ended: "Maç sonu" } as const;
 
-export function Scorebug({ match, server, store, size = "md" }: { match: MatchData; server?: ServerState; store: Store; size?: "md" | "lg" }) {
+export function Scorebug({ match, server, store, size = "md" }: { match: MatchData; server?: ServerState; store: Store; size?: "sm" | "md" | "lg" }) {
   const t = useMatchTime(store, 250);
   const clock = displayClock(t, match);
   const st = (server?.status || "pre") as keyof typeof STATUS;
+  const clockText = st === "pre" ? STATUS.pre : `${String(Math.floor(clock / 60)).padStart(2, "0")}:${String(Math.floor(clock % 60)).padStart(2, "0")}`;
+  if (size === "sm") {
+    // One line: ▮ARG 2 – 0 FRA▮   ● 35:32
+    return (
+      <div className="flex items-center justify-between rounded-lg bg-surface px-3 py-2 ring-1 ring-inset ring-line">
+        <div className="flex items-center gap-2.5 text-sm font-bold">
+          <span className="h-4 w-1 rounded-full" style={{ background: match.home.color }} />
+          {match.home.short}
+          <span className="font-display text-2xl leading-none tracking-wider tabular-nums">
+            {server?.score.home ?? 0}
+            <span className="mx-1 text-ink-2">–</span>
+            {server?.score.away ?? 0}
+          </span>
+          {match.away.short}
+          <span className="h-4 w-1 rounded-full" style={{ background: match.away.color }} />
+        </div>
+        <div className={cx("flex items-center gap-1.5 text-xs font-semibold tabular-nums", st === "live" ? "text-rose-300" : "text-ink-2")}>
+          {st === "live" && <LiveDot />}
+          {st === "ended" && match.result ? <span className="text-gold">{match.result}</span> : clockText}
+          {st === "paused" && <span>· {STATUS[st]}</span>}
+        </div>
+      </div>
+    );
+  }
   const lg = size === "lg";
   const team = (side: "home" | "away") => (
     <div className={cx("flex min-w-0 items-center gap-2", side === "away" && "flex-row-reverse text-right")}>
       <span className={cx("shrink-0 rounded-full", lg ? "h-8 w-1.5" : "h-5 w-1")} style={{ background: match[side].color }} />
       <div className="min-w-0">
         <div className={cx("font-bold tracking-wide", lg ? "text-2xl" : "text-base")}>{match[side].short}</div>
-        {lg && <div className="truncate text-xs text-zinc-500">{match[side].name}</div>}
+        {lg && <div className="truncate text-xs text-ink-2">{match[side].name}</div>}
       </div>
     </div>
   );
@@ -138,10 +162,10 @@ export function Scorebug({ match, server, store, size = "md" }: { match: MatchDa
             <span className="mx-1.5 text-zinc-600">–</span>
             {server?.score.away ?? 0}
           </div>
-          <div className={cx("mt-1 flex items-center gap-1.5 font-semibold tabular-nums", lg ? "text-sm" : "text-[11px]", st === "live" ? "text-rose-300" : "text-zinc-500")}>
+          <div className={cx("mt-1 flex items-center gap-1.5 font-semibold tabular-nums", lg ? "text-sm" : "text-[11px]", st === "live" ? "text-rose-300" : "text-ink-2")}>
             {st === "live" && <LiveDot />}
             {st === "pre" ? STATUS.pre : `${String(Math.floor(clock / 60)).padStart(2, "0")}:${String(Math.floor(clock % 60)).padStart(2, "0")}`}
-            {st !== "live" && st !== "pre" && <span className="text-zinc-500">· {STATUS[st]}</span>}
+            {st !== "live" && st !== "pre" && <span className="text-ink-2">· {STATUS[st]}</span>}
           </div>
         </div>
         {team("away")}

@@ -44,7 +44,7 @@ export function Admin({ store }: { store: Store }) {
             <h1 className="text-xl font-bold tracking-tight">Demo kontrol</h1>
             <Badge tone={st === "live" ? "live" : "neutral"}>{{ pre: "Başlamadı", live: "Canlı", paused: "Durdu", ended: "Bitti" }[st]}</Badge>
           </div>
-          <p className="text-sm text-zinc-500">{match.title}</p>
+          <p className="text-sm text-ink-2">{match.title}</p>
         </div>
         <div className="flex gap-2">
           <Button size="sm" variant="ghost" onClick={() => (location.hash = "#/")}>
@@ -66,7 +66,7 @@ export function Admin({ store }: { store: Store }) {
             <CardHeader title="Sıradaki" sub="Oracle bu olayları zamanı gelince zincire yazar" />
             <div className="grid grid-cols-2 divide-x divide-line">
               <div className="px-4 py-3">
-                <div className="text-[11px] uppercase tracking-wider text-zinc-500">Olay</div>
+                <div className="text-[11px] uppercase tracking-wider text-ink-2">Olay</div>
                 <div className="mt-1 text-sm font-semibold">
                   {nextEvent ? (
                     <>
@@ -78,7 +78,7 @@ export function Admin({ store }: { store: Store }) {
                 </div>
               </div>
               <div className="px-4 py-3">
-                <div className="text-[11px] uppercase tracking-wider text-zinc-500">Gol</div>
+                <div className="text-[11px] uppercase tracking-wider text-ink-2">Gol</div>
                 <div className="mt-1 text-sm font-semibold text-gold">
                   {nextGoal ? (
                     <>
@@ -96,7 +96,7 @@ export function Admin({ store }: { store: Store }) {
         <div className="space-y-4">
           {config.adminLocked && (
             <Card className="p-4">
-              <label className="text-[11px] font-medium uppercase tracking-wider text-zinc-500" htmlFor="token">
+              <label className="text-[11px] font-medium uppercase tracking-wider text-ink-2" htmlFor="token">
                 Yönetici şifresi
               </label>
               <input
@@ -114,7 +114,7 @@ export function Admin({ store }: { store: Store }) {
           )}
 
           <Card className="space-y-2 p-4">
-            <div className="mb-1 text-[11px] font-medium uppercase tracking-wider text-zinc-500">Maç</div>
+            <div className="mb-1 text-[11px] font-medium uppercase tracking-wider text-ink-2">Maç</div>
             <Button variant="primary" size="lg" block disabled={st === "live" || pending !== null} onClick={() => control("start")}>
               {st === "ended" ? "Yeni maç başlat" : st === "paused" ? "Başlat" : "Maçı başlat"}
             </Button>
@@ -139,8 +139,8 @@ export function Admin({ store }: { store: Store }) {
 
           <Card className="p-4">
             <div className="mb-2 flex items-center justify-between">
-              <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">Hız</span>
-              <span className="text-xs text-zinc-500">
+              <span className="text-[11px] font-medium uppercase tracking-wider text-ink-2">Hız</span>
+              <span className="text-xs text-ink-2">
                 Maç ~{Math.round((match.duration ?? 94 * 60) / (s.server?.speed || 30) / 60)} dk sürer
               </span>
             </div>
@@ -158,11 +158,11 @@ export function Admin({ store }: { store: Store }) {
                 </button>
               ))}
             </div>
-            <p className="mt-2 text-xs text-zinc-500">Önce gole sar, sonra 2x–4x'e düşür: atak ağır çekimde gelir.</p>
+            <p className="mt-2 text-xs text-ink-2">Önce gole sar, sonra 2x–4x'e düşür: atak ağır çekimde gelir.</p>
           </Card>
 
           <Card className="p-4">
-            <div className="mb-2 text-[11px] font-medium uppercase tracking-wider text-zinc-500">Simülasyon botları</div>
+            <div className="mb-2 text-[11px] font-medium uppercase tracking-wider text-ink-2">Simülasyon botları</div>
             <Segmented
               value={bots}
               onChange={(v) => {
@@ -189,7 +189,7 @@ export function Admin({ store }: { store: Store }) {
                   [
                     "Kontrat",
                     config.explorer ? (
-                      <a className="text-violet-300 hover:underline" href={`${config.explorer}/address/${config.address}`} target="_blank" rel="noreferrer">
+                      <a className="text-blue-300 hover:underline" href={`${config.explorer}/address/${config.address}`} target="_blank" rel="noreferrer">
                         {short(config.address)}
                       </a>
                     ) : (
@@ -202,7 +202,7 @@ export function Admin({ store }: { store: Store }) {
                 ] as [string, React.ReactNode][]
               ).map(([k, v]) => (
                 <div key={k} className="flex items-center justify-between px-4 py-2">
-                  <dt className="text-zinc-500">{k}</dt>
+                  <dt className="text-ink-2">{k}</dt>
                   <dd className="font-medium tabular-nums">{v}</dd>
                 </div>
               ))}

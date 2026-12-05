@@ -4,11 +4,12 @@ import { buyTotal, sellPayout, useStore, type Store } from "./store";
 import { changePct } from "./ui";
 import { CountUp, Flash, Jersey, onPitch, Pitch, Scorebug, Spark, useMatchTime } from "./components";
 import { cardFx, coin, enableSound, goalFx } from "./fx";
-import { Badge, Button, Card, CardHeader, Change, cx, Empty, LiveDot, Segmented, Sheet, Stat } from "./ui/kit";
+import { Badge, Button, Card, CardHeader, Change, cx, Empty, LiveDot, Sheet, Stat, Tabs } from "./ui/kit";
 
 type Toast = { text: string; tone: "ok" | "err"; ms?: number };
 type Tab = "market" | "portfolio" | "feed";
-type Filter = "all" | "home" | "away";
+type Filter = "all" | "home" | "away" | "mine";
+type Side = "buy" | "sell";
 
 const n = (wei: bigint) => Number(wei) / 1e18;
 
@@ -17,7 +18,7 @@ export function Phone({ store }: { store: Store }) {
   const { match } = ctx.config;
   const s = useStore(store, (x) => x);
   const [tab, setTab] = useState<Tab>("market");
-  const [open, setOpen] = useState<Player | null>(null);
+  const [open, setOpen] = useState<{ p: Player; side: Side } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   const [onboarded, setOnboarded] = useState(() => localStorage.getItem("tribun.onboarded") === "1");
@@ -102,18 +103,18 @@ export function Phone({ store }: { store: Store }) {
 
   return (
     <div className="mx-auto flex min-h-dvh max-w-md flex-col">
-      <header className="sticky top-0 z-30 border-b border-line bg-zinc-950/85 px-3 pb-3 pt-3 backdrop-blur-xl">
+      <header className="sticky top-0 z-30 border-b border-line bg-page/85 px-3 pb-3 pt-3 backdrop-blur-xl">
         <div className="mb-2 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <span className="text-[15px] font-black tracking-tight">Tribün</span>
-            <Badge tone="accent">Monad Testnet</Badge>
+            <Badge tone="monad">Monad Testnet</Badge>
           </div>
-          <div className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+          <div className="flex items-center gap-1.5 text-[11px] text-ink-2">
             <span className={cx("size-1.5 rounded-full", s.connected ? "bg-up" : "bg-zinc-600")} />
             {s.connected ? "Bağlı" : "Bağlanıyor"}
           </div>
         </div>
-        <Scorebug match={match} server={s.server} store={store} />
+        <Scorebug match={match} server={s.server} store={store} size="sm" />
       </header>
 
       <main className="flex-1 space-y-3 px-3 pb-28 pt-3">
@@ -126,16 +127,16 @@ export function Phone({ store }: { store: Store }) {
             holdingsValue={holdingsValue}
             onFund={fund}
             onClaim={claim}
-            onOpen={setOpen}
+            onOpen={(p, side) => setOpen({ p, side })}
           />
         )}
         {tab === "portfolio" && (
-          <Portfolio store={store} busy={busy} holdingsValue={holdingsValue} totalClaimable={totalClaimable} onClaim={claim} onOpen={setOpen} />
+          <Portfolio store={store} busy={busy} holdingsValue={holdingsValue} totalClaimable={totalClaimable} onClaim={claim} onOpen={(p) => setOpen({ p, side: "sell" })} />
         )}
         {tab === "feed" && <Feed store={store} />}
       </main>
 
-      <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-zinc-950/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl">
+      <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-page/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl">
         <div className="mx-auto grid max-w-md grid-cols-3">
           {(
             [
@@ -147,7 +148,7 @@ export function Phone({ store }: { store: Store }) {
             <button
               key={k}
               onClick={() => setTab(k)}
-              className={cx("relative flex flex-col items-center gap-1 py-2.5 text-[11px] font-semibold", tab === k ? "text-zinc-50" : "text-zinc-500")}
+              className={cx("relative flex flex-col items-center gap-1 py-2.5 text-[11px] font-semibold", tab === k ? "text-zinc-50" : "text-ink-2")}
             >
               <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d={d} />
@@ -159,10 +160,10 @@ export function Phone({ store }: { store: Store }) {
         </div>
       </nav>
 
-      {open && <TradeSheet store={store} player={open} busy={busy !== null} onClose={() => setOpen(null)} onTrade={trade} />}
+      {open && <TradeSheet key={`${open.p.id}-${open.side}`} store={store} player={open.p} side={open.side} busy={busy !== null} onClose={() => setOpen(null)} onTrade={trade} />}
       {s.moment && <Moment store={store} onBuy={(p) => trade(p, 5, true)} />}
       {toast && (
-        <div className="fixed inset-x-3 bottom-24 z-[60] mx-auto flex max-w-md animate-pop-in items-center gap-3 rounded-xl border border-line bg-zinc-900/95 px-4 py-3 text-sm shadow-2xl backdrop-blur">
+        <div className="fixed inset-x-3 bottom-24 z-[60] mx-auto flex max-w-md animate-pop-in items-center gap-3 rounded-xl border border-line bg-surface-2/95 px-4 py-3 text-sm shadow-2xl backdrop-blur">
           <span className={cx("size-2 shrink-0 rounded-full", toast.tone === "ok" ? "bg-up" : "bg-down")} />
           <span className="flex-1 font-medium">{toast.text}</span>
           {toast.ms !== undefined && <Badge tone="up">{toast.ms} ms</Badge>}
@@ -192,7 +193,7 @@ function Market({
   holdingsValue: bigint;
   onFund: () => void;
   onClaim: () => void;
-  onOpen: (p: Player) => void;
+  onOpen: (p: Player, side: Side) => void;
 }) {
   const { match } = store.ctx.config;
   const s = useStore(store, (x) => x);
@@ -204,14 +205,20 @@ function Market({
     const i = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(i);
   }, []);
-  const heat = useMemo(() => {
-    const m: Record<number, number> = {};
-    for (const tr of s.trades) if (tr.isBuy && now - tr.t < 20_000) m[tr.playerId] = (m[tr.playerId] || 0) + tr.amount;
-    return m;
+  const { heat, volume, total } = useMemo(() => {
+    const heat: Record<number, number> = {};
+    const volume: Record<number, bigint> = {};
+    let total = 0n;
+    for (const tr of s.trades) {
+      if (tr.isBuy && now - tr.t < 20_000) heat[tr.playerId] = (heat[tr.playerId] || 0) + tr.amount;
+      volume[tr.playerId] = (volume[tr.playerId] || 0n) + tr.value;
+      total += tr.value;
+    }
+    return { heat, volume, total };
   }, [s.trades, now]);
 
   const list = match.players
-    .filter((p) => filter === "all" || p.team === filter)
+    .filter((p) => filter === "all" || (filter === "mine" ? (s.balances[p.id] || 0n) > 0n : p.team === filter))
     .map((p) => ({ p, st: s.players[p.id], live: onPitch(store.track, p.id, t) }))
     .filter((x) => x.st)
     .sort((a, b) => Number(b.live) - Number(a.live) || Number(b.st.price - a.st.price));
@@ -219,104 +226,124 @@ function Market({
   return (
     <>
       <Card className="overflow-hidden">
-        <CardHeader
-          title={<span className="flex items-center gap-2">Canlı saha {s.server?.status === "live" && <LiveDot />}</span>}
-          sub={[match.title, match.credit].filter(Boolean).join(" · ")}
-          right={
-            <Button size="sm" variant="ghost" onClick={() => setShowPitch((v) => !v)}>
-              {showPitch ? "Gizle" : "Göster"}
-            </Button>
-          }
-        />
+        <div className="flex items-center gap-3 p-3">
+          <div className="grid size-11 shrink-0 grid-cols-2 overflow-hidden rounded-lg">
+            <span style={{ background: match.home.color }} />
+            <span style={{ background: match.away.color }} />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <span className="truncate text-[15px] font-semibold">{match.title}</span>
+              {s.server?.status === "live" && (
+                <Badge tone="live">
+                  <LiveDot /> Canlı
+                </Badge>
+              )}
+            </div>
+            <div className="mt-0.5 whitespace-nowrap text-xs text-ink-2">
+              {mon(total, 2)} MON hacim · {match.players.length} oyuncu
+            </div>
+          </div>
+          <Button size="sm" variant="ghost" onClick={() => setShowPitch((v) => !v)}>
+            {showPitch ? "Gizle" : "Saha"}
+          </Button>
+        </div>
         {showPitch && (
-          <div className="p-2">
+          <div className="px-2 pb-2">
             <Pitch store={store} />
+            {match.credit && <div className="mt-1.5 text-right text-[10px] text-ink-2">{match.credit}</div>}
           </div>
         )}
       </Card>
 
-      <Card className="p-4">
-        <div className="grid grid-cols-3 gap-3">
-          <Stat label="Bakiye" value={<CountUp value={n(s.monBalance ?? 0n)} digits={3} />} sub="MON" />
-          <Stat label="Hisseler" value={<CountUp value={n(holdingsValue)} digits={3} />} sub="MON değerinde" />
-          <Stat
-            label="Temettü"
-            value={
-              <span className="text-gold">
-                <CountUp value={n(totalClaimable)} digits={4} />
-              </span>
-            }
-            sub="toplanabilir"
-          />
+      <Card className="flex items-center gap-3 p-3">
+        <div className="flex-1">
+          <div className="text-xs text-ink-2">Bakiye</div>
+          <div className="text-lg font-semibold tabular-nums">
+            <CountUp value={n(s.monBalance ?? 0n)} digits={3} /> <span className="text-xs text-ink-2">MON</span>
+          </div>
         </div>
-        <div className="mt-4">
-          {lowBalance ? (
-            <Button variant="primary" size="lg" block disabled={busy !== null} onClick={onFund}>
-              {busy === "fund" ? "Yükleniyor…" : "Ücretsiz 0,2 MON al"}
-            </Button>
-          ) : (
-            <Button variant={totalClaimable > 0n ? "gold" : "secondary"} size="lg" block disabled={busy !== null || totalClaimable === 0n} onClick={onClaim}>
-              {busy === "claim" ? "Toplanıyor…" : totalClaimable > 0n ? `Temettüyü topla · +${mon(totalClaimable, 4)} MON` : "Gol olunca temettü burada birikir"}
-            </Button>
-          )}
+        <div className="flex-1">
+          <div className="text-xs text-ink-2">Hisseler</div>
+          <div className="text-lg font-semibold tabular-nums">
+            <CountUp value={n(holdingsValue)} digits={3} />
+          </div>
         </div>
-        <div className="mt-3 flex items-center justify-between text-xs text-zinc-500">
-          <span>Ödül havuzu</span>
-          <span className="font-semibold text-zinc-300">
-            <CountUp value={n(s.pool ?? 0n)} digits={2} /> MON · her golde %5
-          </span>
-        </div>
+        {lowBalance ? (
+          <Button variant="primary" disabled={busy !== null} onClick={onFund}>
+            {busy === "fund" ? "Yükleniyor…" : "0,2 MON al"}
+          </Button>
+        ) : totalClaimable > 0n ? (
+          <Button variant="gold" disabled={busy !== null} onClick={onClaim}>
+            {busy === "claim" ? "…" : `+${mon(totalClaimable, 4)} topla`}
+          </Button>
+        ) : (
+          <div className="text-right">
+            <div className="text-xs text-ink-2">Ödül havuzu</div>
+            <div className="text-lg font-semibold tabular-nums text-gold">
+              <CountUp value={n(s.pool ?? 0n)} digits={2} />
+            </div>
+          </div>
+        )}
       </Card>
 
-      <Segmented
+      <Tabs
         value={filter}
         onChange={setFilter}
+        className="px-1"
         options={[
-          { value: "all", label: "Tüm oyuncular" },
+          { value: "all", label: "Tümü" },
           { value: "home", label: match.home.name },
           { value: "away", label: match.away.name },
+          { value: "mine", label: "Hisselerim" },
         ]}
       />
 
-      <Card className="divide-y divide-line overflow-hidden">
+      <div className="space-y-2">
         {list.map(({ p, st, live }) => {
           const pct = changePct(st);
           const held = s.balances[p.id] || 0n;
           const hot = (heat[p.id] || 0) >= 4;
           return (
-            <button
-              key={p.id}
-              onClick={() => onOpen(p)}
-              className={cx("flex w-full items-center gap-3 px-3 py-2.5 text-left transition hover:bg-white/[0.03] active:bg-white/5", !live && "opacity-55")}
-            >
-              <Jersey player={p} match={match} size={36} />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5">
-                  <span className="truncate text-sm font-semibold" lang="en">
-                    {p.name}
-                  </span>
-                  {hot && <Badge tone="gold">Sıcak</Badge>}
+            <Card key={p.id} className={cx("p-3 transition hover:border-[#3a4a60]", !live && "opacity-60")}>
+              <button className="flex w-full items-center gap-3 text-left" onClick={() => onOpen(p, "buy")}>
+                <Jersey player={p} match={match} size={40} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="truncate text-[15px] font-semibold" lang="en">
+                      {p.name}
+                    </span>
+                    {hot && <Badge tone="gold">Sıcak</Badge>}
+                  </div>
+                  <div className="mt-0.5 text-xs text-ink-2">
+                    {p.pos} · {match[p.team].short} · {live ? "sahada" : "yedek"}
+                  </div>
                 </div>
-                <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-zinc-500">
-                  <span>
-                    {p.pos} · {match[p.team].short}
-                  </span>
-                  {!live && <span>· yedek</span>}
-                  {held > 0n && <Badge tone="accent">{held.toString()} hisse</Badge>}
+                <div className="text-right">
+                  <Flash value={st.price} className="block text-xl font-bold leading-tight">
+                    {mon(st.price, 4)}
+                  </Flash>
+                  <Change pct={pct} className="text-[11px]" />
                 </div>
+              </button>
+              <div className="mt-3 flex items-center gap-2">
+                <div className="flex-1 text-[11px] text-ink-2">
+                  {mon(volume[p.id] || 0n, 3)} MON hacim
+                  {held > 0n && <span className="ml-1.5 font-semibold text-blue-300">· {held.toString()} hisse sende</span>}
+                </div>
+                <Button size="sm" variant="buySoft" className="w-20" onClick={() => onOpen(p, "buy")}>
+                  Al
+                </Button>
+                <Button size="sm" variant="sellSoft" className="w-20" disabled={held === 0n} onClick={() => onOpen(p, "sell")}>
+                  Sat
+                </Button>
               </div>
-              <Spark points={st.history.map((h) => Number(h.price))} color={pct >= 0 ? "#34d399" : "#fb7185"} w={52} h={24} fill={false} />
-              <div className="w-[72px] text-right">
-                <Flash value={st.price} className="block text-sm font-semibold">
-                  {mon(st.price, 4)}
-                </Flash>
-                <Change pct={pct} className="text-[11px]" />
-              </div>
-            </button>
+            </Card>
           );
         })}
-      </Card>
-      <p className="px-2 text-center text-[11px] leading-relaxed text-zinc-600">
+        {!list.length && <Empty title="Burada oyuncu yok">{filter === "mine" ? "Henüz hissen yok. Bir oyuncu seçip al." : null}</Empty>}
+      </div>
+      <p className="px-2 text-center text-[11px] leading-relaxed text-ink-2">
         Temettü, olaydan {store.ctx.config.snapshotDelay} blok (~{store.ctx.config.snapshotDelay * 0.4} sn) önce hissesi olanlara dağıtılır. Testnet MON; gerçek para
         değildir.
       </p>
@@ -351,9 +378,9 @@ function Portfolio({
   return (
     <>
       <Card className="p-4">
-        <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">Toplam değer</div>
+        <div className="text-[11px] font-medium uppercase tracking-wider text-ink-2">Toplam değer</div>
         <div className="mt-1 text-4xl font-bold tabular-nums tracking-tight">
-          <CountUp value={n(holdingsValue + (s.monBalance ?? 0n))} digits={3} /> <span className="text-lg text-zinc-500">MON</span>
+          <CountUp value={n(holdingsValue + (s.monBalance ?? 0n))} digits={3} /> <span className="text-lg text-ink-2">MON</span>
         </div>
         <div className="mt-4 grid grid-cols-3 gap-3">
           <Stat label="Nakit" value={mon(s.monBalance, 3)} />
@@ -382,7 +409,7 @@ function Portfolio({
                   <div className="truncate text-sm font-semibold" lang="en">
                     {p.name}
                   </div>
-                  <div className="text-[11px] text-zinc-500">
+                  <div className="text-[11px] text-ink-2">
                     {held.toString()} hisse · {mon(st?.price, 4)} MON
                   </div>
                 </div>
@@ -403,7 +430,7 @@ function Portfolio({
           {earned.map((e) => (
             <div key={e.key} className="flex items-center justify-between px-4 py-2.5 text-sm">
               <span>
-                <span className="text-zinc-500">{e.minute}'</span> {KIND_TR[e.kind]} · <span lang="en">{nameOf(e.playerId)}</span>
+                <span className="text-ink-2">{e.minute}'</span> {KIND_TR[e.kind]} · <span lang="en">{nameOf(e.playerId)}</span>
               </span>
               <span className="font-semibold tabular-nums text-gold">+{mon(e.myShare, 5)}</span>
             </div>
@@ -439,7 +466,7 @@ function Feed({ store }: { store: Store }) {
                     {f.playerName}
                   </span>
                 </div>
-                <div className="mt-1 text-[11px] text-zinc-500">
+                <div className="mt-1 text-[11px] text-ink-2">
                   {match[f.team].name}
                   {f.dividend && Number(f.dividend) > 0 && <span className="text-gold"> · {Number(f.dividend).toFixed(4)} MON dağıtıldı</span>}
                 </div>
@@ -452,7 +479,7 @@ function Feed({ store }: { store: Store }) {
                     {f.ms !== undefined && <div className="font-semibold text-up">{f.ms} ms</div>}
                     {explorer ? (
                       <a
-                        className="text-zinc-500 underline decoration-zinc-700 underline-offset-2 hover:text-zinc-300"
+                        className="text-ink-2 underline decoration-zinc-700 underline-offset-2 hover:text-zinc-300"
                         href={`${explorer}/tx/${f.txHash}`}
                         target="_blank"
                         rel="noreferrer"
@@ -464,7 +491,7 @@ function Feed({ store }: { store: Store }) {
                     )}
                   </>
                 ) : (
-                  <span className="text-zinc-500">yazılıyor…</span>
+                  <span className="text-ink-2">yazılıyor…</span>
                 )}
               </div>
             </li>
@@ -502,10 +529,10 @@ function Onboarding({ store, busy, onStart }: { store: Store; busy: boolean; onS
     ["Topla ya da sat", "Her işlem Monad üzerinde, onay bir saniyenin altında."],
   ];
   return (
-    <div className="fixed inset-0 z-[100] overflow-y-auto bg-zinc-950">
-      <div className="pointer-events-none absolute inset-x-0 top-0 h-80 bg-[radial-gradient(60%_100%_at_50%_0%,#836ef955,transparent)]" />
+    <div className="fixed inset-0 z-[100] overflow-y-auto bg-page">
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-80 bg-[radial-gradient(60%_100%_at_50%_0%,#2f6bff44,transparent)]" />
       <div className="relative mx-auto flex min-h-dvh max-w-md flex-col px-6 pb-8 pt-14">
-        <Badge tone="accent" className="self-start">
+        <Badge tone="monad" className="self-start">
           Monad Testnet · canlı demo
         </Badge>
         <h1 className="mt-4 text-4xl font-black leading-[1.05] tracking-tight">
@@ -516,7 +543,7 @@ function Onboarding({ store, busy, onStart }: { store: Store; busy: boolean; onS
           <span className="text-accent">Gol olunca kazan.</span>
         </h1>
         <Card className="mt-8 p-4">
-          <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">{match.title}</div>
+          <div className="text-[11px] font-medium uppercase tracking-wider text-ink-2">{match.title}</div>
           <div className="mt-2 flex items-center justify-between text-lg font-bold">
             <span className="flex items-center gap-2">
               <span className="h-5 w-1 rounded-full" style={{ background: match.home.color }} />
@@ -544,24 +571,33 @@ function Onboarding({ store, busy, onStart }: { store: Store; busy: boolean; onS
           <Button variant="primary" size="lg" block disabled={busy} onClick={onStart}>
             {busy ? "Cüzdanın hazırlanıyor…" : "Başla · ücretsiz 0,2 MON"}
           </Button>
-          <p className="mt-3 text-center text-xs text-zinc-500">Cüzdan kurulumu yok. Testnet MON, gerçek para değildir.</p>
+          <p className="mt-3 text-center text-xs text-ink-2">Cüzdan kurulumu yok. Testnet MON, gerçek para değildir.</p>
         </div>
       </div>
     </div>
   );
 }
 
-// ---- Trade sheet ----------------------------------------------------------------------------
+// ---- Trade sheet (order panel) -------------------------------------------------------------
+
+const GOAL_BPS = 500n; // share of the prize pool paid to a scorer's holders (contract: dividendBps)
+const RANGES = [
+  { value: "5", label: "5 dk", ms: 5 * 60_000 },
+  { value: "15", label: "15 dk", ms: 15 * 60_000 },
+  { value: "all", label: "Tümü", ms: Infinity },
+] as const;
 
 function TradeSheet({
   store,
   player,
+  side: initialSide,
   busy,
   onClose,
   onTrade,
 }: {
   store: Store;
   player: Player;
+  side: Side;
   busy: boolean;
   onClose: () => void;
   onTrade: (p: Player, n: number, isBuy: boolean) => Promise<void>;
@@ -570,78 +606,158 @@ function TradeSheet({
   const st = useStore(store, (x) => x.players[player.id]);
   const held = useStore(store, (x) => x.balances[player.id] || 0n);
   const owed = useStore(store, (x) => x.claimable[player.id] || 0n);
+  const pool = useStore(store, (x) => x.pool ?? 0n);
+  const cash = useStore(store, (x) => x.monBalance ?? 0n);
   const block = useStore(store, (x) => x.block);
   const lastBuy = useStore(store, (x) => x.trades.find((t) => t.mine && t.isBuy && t.playerId === player.id)?.block);
   const t = useMatchTime(store);
-  const [amount, setAmount] = useState(5);
+  const [side, setSide] = useState<Side>(initialSide);
+  const [amount, setAmount] = useState(initialSide === "sell" ? Number(held) || 1 : 5);
+  const [range, setRange] = useState<(typeof RANGES)[number]["value"]>("all");
   if (!st) return null;
   const pct = changePct(st);
   const color = match[player.team].color;
   const waitBlocks = lastBuy !== undefined ? lastBuy + snapshotDelay - block : 0;
   const live = onPitch(store.track, player.id, t);
+  const isBuy = side === "buy";
+  const qty = BigInt(Math.max(0, isBuy ? amount : Math.min(amount, Number(held))));
+  const total = isBuy ? buyTotal(st.supply, qty) : sellPayout(st.supply, qty);
+  const avg = qty > 0n ? total / qty : 0n;
+  // If this player scores next: the dividend split over holders at the snapshot.
+  const ifGoal = qty > 0n ? (((pool * GOAL_BPS) / 10_000n) * (held + qty)) / (st.supply + qty) : 0n;
+  const since = Date.now() - RANGES.find((r) => r.value === range)!.ms;
+  const pts = st.history.filter((h) => h.t >= since).map((h) => Number(h.price));
+  const tooMuch = isBuy && total > cash;
+  const add = (v: number) => setAmount((a) => Math.max(1, a + v));
 
   return (
     <Sheet onClose={onClose} accent={color}>
       <div className="flex items-center gap-3">
-        <Jersey player={player} match={match} size={52} />
+        <Jersey player={player} match={match} size={44} />
         <div className="min-w-0 flex-1">
-          <div className="truncate text-xl font-bold" lang="en">
+          <div className="truncate text-lg font-bold" lang="en">
             {player.name}
           </div>
-          <div className="mt-0.5 flex items-center gap-1.5 text-xs text-zinc-500">
+          <div className="flex items-center gap-1.5 text-xs text-ink-2">
             {player.pos} · {match[player.team].name}
             {live ? <Badge tone="up">Sahada</Badge> : <Badge>Yedek</Badge>}
           </div>
         </div>
-        <div className="text-right">
-          <Flash value={st.price} className="block text-2xl font-bold">
+      </div>
+
+      <div className="mt-4 flex items-end justify-between">
+        <div>
+          <Flash value={st.price} className="text-3xl font-bold">
             {mon(st.price, 4)}
           </Flash>
-          <div className="flex items-center justify-end gap-1.5 text-[11px] text-zinc-500">
-            MON <Change pct={pct} />
+          <span className="ml-1 text-sm text-ink-2">MON</span>
+          <div>
+            <Change pct={pct} /> <span className="text-[11px] text-ink-2">son 3 dk</span>
           </div>
         </div>
+        <div className="flex gap-1">
+          {RANGES.map((r) => (
+            <button
+              key={r.value}
+              onClick={() => setRange(r.value)}
+              className={cx("rounded-md px-2 py-1 text-[11px] font-semibold", range === r.value ? "bg-surface-2 text-white" : "text-ink-2 hover:text-zinc-200")}
+            >
+              {r.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="mt-2">
+        <Spark points={pts.length ? pts : [Number(st.price)]} color={pct >= 0 ? "#3db468" : "#e5484d"} w={360} h={88} className="h-[88px] w-full" />
       </div>
 
-      <div className="mt-4 rounded-xl bg-black/30 p-2 ring-1 ring-inset ring-white/5">
-        <Spark points={st.history.map((h) => Number(h.price))} color={color} w={360} h={96} className="h-24 w-full" />
-      </div>
+      <Tabs
+        value={side}
+        onChange={(v) => {
+          setSide(v);
+          if (v === "sell") setAmount(Number(held) || 1);
+        }}
+        className="mt-3"
+        options={[
+          { value: "buy", label: "Al", tone: "up" },
+          { value: "sell", label: `Sat${held > 0n ? ` · ${held} sende` : ""}`, tone: "down" },
+        ]}
+      />
 
-      <div className="mt-3 grid grid-cols-3 gap-2">
-        {(
-          [
-            ["Toplam hisse", st.supply.toString()],
-            ["Sende", held.toString()],
-            ["Temettü", <span className="text-gold">{mon(owed, 4)}</span>],
-          ] as [string, React.ReactNode][]
-        ).map(([k, v]) => (
-          <div key={k} className="rounded-xl bg-white/[0.04] px-3 py-2 text-center ring-1 ring-inset ring-white/5">
-            <div className="text-[11px] text-zinc-500">{k}</div>
-            <div className="text-base font-semibold tabular-nums">{v}</div>
+      <div className="mt-3 flex items-center gap-2">
+        <div className="flex flex-1 items-center rounded-lg border border-line bg-page">
+          <button className="h-11 w-11 text-xl text-ink-2 hover:text-white" onClick={() => add(-1)}>
+            −
+          </button>
+          <div className="flex-1 text-center">
+            <div className="text-xl font-bold tabular-nums">{isBuy ? amount : Number(qty)}</div>
+            <div className="-mt-0.5 text-[10px] text-ink-2">hisse</div>
           </div>
-        ))}
+          <button className="h-11 w-11 text-xl text-ink-2 hover:text-white" onClick={() => add(1)}>
+            +
+          </button>
+        </div>
       </div>
+      <div className="mt-2 flex gap-1.5">
+        {(isBuy ? [1, 5, 10, 25] : []).map((v) => (
+          <button key={v} onClick={() => add(v)} className="flex-1 rounded-md bg-surface-2 py-1.5 text-xs font-semibold text-zinc-300 hover:bg-[#2a3749]">
+            +{v}
+          </button>
+        ))}
+        {!isBuy &&
+          [0.25, 0.5, 1].map((f) => (
+            <button
+              key={f}
+              onClick={() => setAmount(Math.max(1, Math.round(Number(held) * f)))}
+              className="flex-1 rounded-md bg-surface-2 py-1.5 text-xs font-semibold text-zinc-300 hover:bg-[#2a3749]"
+            >
+              {f === 1 ? "Hepsi" : `%${f * 100}`}
+            </button>
+          ))}
+      </div>
+
+      <dl className="mt-4 space-y-1.5 text-sm">
+        <div className="flex justify-between">
+          <dt className="text-ink-2">Ortalama fiyat</dt>
+          <dd className="tabular-nums">{mon(avg, 4)} MON</dd>
+        </div>
+        <div className="flex justify-between">
+          <dt className="text-ink-2">{isBuy ? "Toplam (%3 ücret dahil)" : "Alacağın"}</dt>
+          <dd className="font-semibold tabular-nums">{mon(total, 4)} MON</dd>
+        </div>
+        {isBuy ? (
+          <div className="flex justify-between">
+            <dt className="text-ink-2">Bir sonraki golünde temettü</dt>
+            <dd className="font-semibold tabular-nums text-up">≈ {mon(ifGoal, 4)} MON</dd>
+          </div>
+        ) : (
+          owed > 0n && (
+            <div className="flex justify-between">
+              <dt className="text-ink-2">Bekleyen temettü</dt>
+              <dd className="font-semibold tabular-nums text-gold">{mon(owed, 4)} MON</dd>
+            </div>
+          )
+        )}
+      </dl>
 
       {held > 0n && waitBlocks > 0 && (
-        <div className="relative mt-3 h-8 overflow-hidden rounded-lg bg-white/5 text-center text-xs leading-8 text-zinc-300">
+        <div className="relative mt-3 h-8 overflow-hidden rounded-md bg-surface-2 text-center text-xs leading-8 text-zinc-300">
           <div className="absolute inset-y-0 left-0 bg-accent/30 transition-[width] duration-500" style={{ width: `${(1 - waitBlocks / snapshotDelay) * 100}%` }} />
           <span className="relative">Yeni hisselerin {Math.ceil(waitBlocks * 0.4)} sn sonra temettüye dahil olur</span>
         </div>
       )}
 
-      <div className="mt-4">
-        <div className="mb-2 text-[11px] font-medium uppercase tracking-wider text-zinc-500">Adet</div>
-        <Segmented value={amount} onChange={setAmount} options={[1, 5, 10, 25].map((v) => ({ value: v, label: String(v) }))} />
-      </div>
-
-      <Button variant="primary" size="lg" block className="mt-4" disabled={busy} onClick={() => onTrade(player, amount, true)}>
-        {busy ? "Gönderiliyor…" : `${amount} hisse al · ${mon(buyTotal(st.supply, BigInt(amount)), 4)} MON`}
+      <Button
+        variant={isBuy ? "buy" : "sell"}
+        size="lg"
+        block
+        className="mt-4"
+        disabled={busy || qty === 0n || tooMuch}
+        onClick={() => onTrade(player, Number(qty), isBuy)}
+      >
+        {busy ? "Gönderiliyor…" : tooMuch ? "Bakiye yetersiz" : `${isBuy ? "Al" : "Sat"} · ${qty} hisse`}
       </Button>
-      {held > 0n && (
-        <Button variant="danger" size="lg" block className="mt-2" disabled={busy} onClick={() => onTrade(player, Number(held), false)}>
-          Hepsini sat · {mon(sellPayout(st.supply, held), 4)} MON
-        </Button>
-      )}
+      <p className="mt-2 text-center text-[11px] text-ink-2">Fiyat alım-satıma göre bonding curve ile belirlenir · %3 ücret ödül havuzuna gider</p>
     </Sheet>
   );
 }
@@ -672,7 +788,7 @@ function Moment({ store, onBuy }: { store: Store; onBuy: (p: Player) => Promise<
     const red = moment.feed.kind === "RedCard";
     return (
       <div
-        className="fixed inset-x-3 top-3 z-[70] mx-auto flex max-w-md animate-pop-in items-center gap-3 rounded-2xl border border-line bg-zinc-900/95 p-3 shadow-2xl backdrop-blur"
+        className="fixed inset-x-3 top-3 z-[70] mx-auto flex max-w-md animate-pop-in items-center gap-3 rounded-2xl border border-line bg-surface-2/95 p-3 shadow-2xl backdrop-blur"
         onClick={() => store.dismissMoment()}
       >
         <span className={cx("h-8 w-6 -rotate-6 rounded", red ? "bg-red-600" : "bg-yellow-400")} />
@@ -690,7 +806,7 @@ function Moment({ store, onBuy }: { store: Store; onBuy: (p: Player) => Promise<
 
   return (
     <div className="fixed inset-0 z-[80] flex items-end justify-center bg-black/80 backdrop-blur-md animate-fade-in sm:items-center" onClick={() => store.dismissMoment()}>
-      <div className="w-full max-w-md overflow-hidden rounded-t-3xl border border-line bg-zinc-900 shadow-2xl animate-sheet-up sm:rounded-3xl" onClick={(e) => e.stopPropagation()}>
+      <div className="w-full max-w-md overflow-hidden rounded-t-3xl border border-line bg-surface-2 shadow-2xl animate-sheet-up sm:rounded-3xl" onClick={(e) => e.stopPropagation()}>
         <div className="relative px-6 pb-6 pt-8 text-center" style={{ background: `linear-gradient(180deg, ${color}66, transparent)` }}>
           <div className="font-display text-7xl leading-none tracking-wide animate-slam">GOL</div>
           <div className="mt-4 flex items-center justify-center gap-3">
@@ -728,7 +844,7 @@ function Moment({ store, onBuy }: { store: Store; onBuy: (p: Player) => Promise<
                 <div className="mt-3 border-t border-line pt-3 text-center">
                   {ev.myShare && ev.myShare > 0n ? (
                     <>
-                      <div className="text-xs uppercase tracking-wider text-zinc-500">Senin payın</div>
+                      <div className="text-xs uppercase tracking-wider text-ink-2">Senin payın</div>
                       <div className="text-4xl font-bold tabular-nums text-gold">
                         +<CountUp value={n(ev.myShare)} digits={5} ms={1400} />
                       </div>

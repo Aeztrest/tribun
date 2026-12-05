@@ -53,6 +53,9 @@ export function BigScreen({ store }: { store: Store }) {
     [s.players, match.players, rows],
   );
   const rankOf = new Map(board.map((b, i) => [b.p.id, i]));
+  // Share of total market value (supply × price) per player, for the bar under each name.
+  const capOf = (id: number) => Number(s.players[id]?.supply ?? 0n) * Number(s.players[id]?.price ?? 0n);
+  const totalCap = match.players.reduce((a, p) => a + capOf(p.id), 0) || 1;
   const nameOf = (id: number) => match.players.find((p) => p.id === id)?.name || `#${id}`;
 
   const lastGoal = s.chainEvents.find((e) => e.kind === "Goal");
@@ -73,10 +76,10 @@ export function BigScreen({ store }: { store: Store }) {
       {/* Header */}
       <header className="grid grid-cols-[1fr_auto_1fr] items-center gap-6">
         <div className="flex items-center gap-3">
-          <div className="flex size-11 items-center justify-center rounded-xl bg-accent text-lg font-black text-white">T</div>
+          <div className="flex size-11 items-center justify-center rounded-lg bg-accent text-lg font-black text-white">T</div>
           <div>
             <div className="text-2xl font-black tracking-tight">Tribün</div>
-            <div className="text-xs font-medium text-zinc-500">Canlı maç borsası · Monad</div>
+            <div className="text-xs font-medium text-ink-2">Canlı maç borsası · Monad</div>
           </div>
         </div>
         <div className="w-[520px]">
@@ -92,7 +95,7 @@ export function BigScreen({ store }: { store: Store }) {
             ] as [string, React.ReactNode, string][]
           ).map(([k, v, c]) => (
             <div key={k} className="min-w-[116px] rounded-xl border border-line bg-surface px-3.5 py-2">
-              <div className="whitespace-nowrap text-[10px] font-semibold uppercase tracking-wider text-zinc-500">{k}</div>
+              <div className="whitespace-nowrap text-[10px] font-semibold uppercase tracking-wider text-ink-2">{k}</div>
               <div className={cx("whitespace-nowrap text-xl font-bold tabular-nums", c)}>{v}</div>
             </div>
           ))}
@@ -133,7 +136,7 @@ export function BigScreen({ store }: { store: Store }) {
               <ol className="divide-y divide-line">
                 {(s.server?.feed ?? []).slice(0, 4).map((f, i) => (
                   <li key={`${f.minute}-${f.kind}-${f.player}-${i}`} className="flex items-center gap-3 px-4 py-2 text-sm">
-                    <span className="w-9 font-bold tabular-nums text-zinc-500">{f.minute}'</span>
+                    <span className="w-9 font-bold tabular-nums text-ink-2">{f.minute}'</span>
                     <Badge tone={f.kind === "Goal" ? "gold" : f.kind === "RedCard" ? "down" : f.kind === "Save" || f.kind === "Assist" ? "accent" : "neutral"}>
                       {KIND_TR[f.kind]}
                     </Badge>
@@ -143,7 +146,7 @@ export function BigScreen({ store }: { store: Store }) {
                     {f.ms !== undefined && <span className="text-xs font-semibold text-up">{f.ms} ms</span>}
                   </li>
                 ))}
-                {!s.server?.feed.length && <li className="px-4 py-6 text-center text-sm text-zinc-500">Maç başlayınca olaylar burada akar</li>}
+                {!s.server?.feed.length && <li className="px-4 py-6 text-center text-sm text-ink-2">Maç başlayınca olaylar burada akar</li>}
               </ol>
             </Card>
             <Card className="flex flex-col overflow-hidden">
@@ -169,8 +172,8 @@ export function BigScreen({ store }: { store: Store }) {
                   const hh = (b.human / peak) * 110;
                   return (
                     <g key={i}>
-                      <rect x={i * 10 + 1} y={120 - hb} width="8" height={hb} fill="#836ef980" rx="1.5" />
-                      <rect x={i * 10 + 1} y={120 - hb - hh} width="8" height={hh} fill="#34d399" rx="1.5" />
+                      <rect x={i * 10 + 1} y={120 - hb} width="8" height={hb} fill="#2f6bff80" rx="1.5" />
+                      <rect x={i * 10 + 1} y={120 - hb - hh} width="8" height={hh} fill="#3db468" rx="1.5" />
                     </g>
                   );
                 })}
@@ -198,17 +201,22 @@ export function BigScreen({ store }: { store: Store }) {
                     className="absolute inset-x-0 grid h-[46px] grid-cols-[24px_32px_1fr_64px_84px_68px] items-center gap-3 rounded-xl px-3 transition-transform duration-700 ease-[cubic-bezier(.3,1.2,.4,1)] odd:bg-white/[0.025]"
                     style={{ transform: `translateY(${r * ROW}px)` }}
                   >
-                    <span className="text-center text-sm font-bold tabular-nums text-zinc-500">{r + 1}</span>
+                    <span className="text-center text-sm font-bold tabular-nums text-ink-2">{r + 1}</span>
                     <Jersey player={p} match={match} size={30} />
                     <span className="min-w-0">
                       <span className="block truncate text-[15px] font-semibold" lang="en">
                         {p.name}
                       </span>
-                      <span className="block text-[11px] text-zinc-500">
-                        {p.pos} · {match[p.team].short} · {st.supply.toString()} hisse
+                      <span className="mt-1 flex items-center gap-2">
+                        <span className="h-1 w-24 overflow-hidden rounded-full bg-surface-2">
+                          <span className="block h-full rounded-full bg-accent transition-[width] duration-700" style={{ width: `${Math.min(100, (capOf(p.id) / totalCap) * 400)}%` }} />
+                        </span>
+                        <span className="text-[11px] text-ink-2">
+                          {((capOf(p.id) / totalCap) * 100).toFixed(1)}% · {match[p.team].short} · {st.supply.toString()} hisse
+                        </span>
                       </span>
                     </span>
-                    <Spark points={st.history.map((h) => Number(h.price))} color={pct >= 0 ? "#34d399" : "#fb7185"} w={64} h={24} fill={false} />
+                    <Spark points={st.history.map((h) => Number(h.price))} color={pct >= 0 ? "#3db468" : "#e5484d"} w={64} h={24} fill={false} />
                     <Flash value={st.price} className="text-right text-lg font-bold">
                       {mon(st.price, 4)}
                     </Flash>
@@ -222,10 +230,10 @@ export function BigScreen({ store }: { store: Store }) {
             <Qr url={joinUrl} size={124} />
             <div className="min-w-0">
               <div className="text-2xl font-bold tracking-tight">Telefonundan katıl</div>
-              <div className="mt-0.5 truncate text-lg font-semibold text-violet-300">{joinUrl.replace(/^https?:\/\//, "").replace(/\/$/, "")}</div>
+              <div className="mt-0.5 truncate text-lg font-semibold text-blue-300">{joinUrl.replace(/^https?:\/\//, "").replace(/\/$/, "")}</div>
               <div className="mt-2 text-sm text-zinc-400">Ücretsiz 0,2 testnet MON · cüzdan kurulumu yok</div>
               <div className="mt-1 text-sm">
-                <span className="text-zinc-500">Dağıtılan temettü </span>
+                <span className="text-ink-2">Dağıtılan temettü </span>
                 <span className="font-semibold text-gold">{mon(paid, 3)} MON</span>
               </div>
               {match.credit && <div className="mt-1 text-[11px] text-zinc-600">{match.credit}</div>}
@@ -247,7 +255,7 @@ export function BigScreen({ store }: { store: Store }) {
                 <b className="text-zinc-100">{t.amount}×</b> <span lang="en">{nameOf(t.playerId)}</span>
               </span>
             ))}
-            {!ticker.length && <span className="text-sm text-zinc-500">Maç başlayınca işlemler burada akar</span>}
+            {!ticker.length && <span className="text-sm text-ink-2">Maç başlayınca işlemler burada akar</span>}
           </div>
         </div>
       </footer>
@@ -271,7 +279,7 @@ function TvGoal({ store, ev, now }: { store: Store; ev: ChainEvent; now: number 
   const age = now - ev.t;
 
   return (
-    <div className="absolute inset-0 z-30 flex items-center bg-zinc-950/90 p-12 backdrop-blur-xl animate-fade-in">
+    <div className="absolute inset-0 z-30 flex items-center bg-page/90 p-12 backdrop-blur-xl animate-fade-in">
       <div className="pointer-events-none absolute inset-0" style={{ background: `radial-gradient(60% 80% at 20% 40%, ${color}55, transparent)` }} />
       <div className="relative grid w-full grid-cols-[1fr_1.15fr] items-center gap-12">
         <div>
@@ -318,7 +326,7 @@ function TvGoal({ store, ev, now }: { store: Store; ev: ChainEvent; now: number 
                 </div>
               ))}
               {!earners.length && (
-                <div className="px-2 py-6 text-center text-sm text-zinc-500">
+                <div className="px-2 py-6 text-center text-sm text-ink-2">
                   {ev.dividend === 0n ? "Golden önce kimsede hisse yoktu: havuz bir sonraki gole kaldı" : "hesaplanıyor…"}
                 </div>
               )}
@@ -336,7 +344,7 @@ function TvGoal({ store, ev, now }: { store: Store; ev: ChainEvent; now: number 
                   <span className="font-semibold text-down">0</span>
                 </div>
               ))}
-              {!lateWallets.length && <div className="px-2 py-6 text-center text-sm text-zinc-500">{age < 4000 ? "geç kalanlar geliyor…" : "kimse geç kalmadı"}</div>}
+              {!lateWallets.length && <div className="px-2 py-6 text-center text-sm text-ink-2">{age < 4000 ? "geç kalanlar geliyor…" : "kimse geç kalmadı"}</div>}
             </div>
             <div className="border-t border-line px-4 py-3 text-xs leading-relaxed text-zinc-400">
               Golü ekranda görüp hemen alan kazanamaz: temettü {snapshotDelay} blok (~{snapshotDelay * 0.4} sn) önceki bakiyeye göre dağıtılır.

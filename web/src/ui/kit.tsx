@@ -7,7 +7,7 @@ export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Bool
 
 export function Card({ className, children, ...rest }: { className?: string; children: ReactNode } & React.HTMLAttributes<HTMLDivElement>) {
   return (
-    <div className={cx("rounded-2xl border border-line bg-surface", className)} {...rest}>
+    <div className={cx("rounded-xl border border-line bg-surface", className)} {...rest}>
       {children}
     </div>
   );
@@ -18,17 +18,21 @@ export function CardHeader({ title, sub, right }: { title: ReactNode; sub?: Reac
     <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
       <div className="min-w-0">
         <div className="text-sm font-semibold text-zinc-100">{title}</div>
-        {sub && <div className="truncate text-xs text-zinc-500">{sub}</div>}
+        {sub && <div className="truncate text-xs text-ink-2">{sub}</div>}
       </div>
       {right}
     </div>
   );
 }
 
-type Variant = "primary" | "secondary" | "ghost" | "gold" | "danger";
+type Variant = "primary" | "secondary" | "ghost" | "gold" | "danger" | "buy" | "sell" | "buySoft" | "sellSoft";
 const VARIANTS: Record<Variant, string> = {
-  primary: "bg-accent text-white hover:bg-accent-strong shadow-[0_8px_24px_-8px] shadow-accent/60",
-  secondary: "bg-white/5 text-zinc-100 ring-1 ring-inset ring-white/10 hover:bg-white/10",
+  primary: "bg-accent text-white hover:bg-accent-strong",
+  secondary: "bg-surface-2 text-zinc-100 ring-1 ring-inset ring-line hover:bg-[#2a3749]",
+  buy: "bg-up text-white hover:brightness-110",
+  sell: "bg-down text-white hover:brightness-110",
+  buySoft: "bg-up/15 text-up hover:bg-up hover:text-white",
+  sellSoft: "bg-down/15 text-down hover:bg-down hover:text-white",
   ghost: "text-zinc-400 hover:bg-white/5 hover:text-zinc-100",
   gold: "bg-gold text-zinc-950 hover:bg-amber-300",
   danger: "text-down ring-1 ring-inset ring-down/30 hover:bg-down/10",
@@ -46,7 +50,7 @@ export function Button({
   return (
     <button
       className={cx(
-        "inline-flex items-center justify-center gap-2 rounded-xl font-semibold transition active:scale-[0.98] disabled:opacity-40 disabled:active:scale-100",
+        "inline-flex items-center justify-center gap-2 rounded-lg font-semibold transition active:scale-[0.98] disabled:opacity-40 disabled:active:scale-100",
         VARIANTS[variant],
         SIZES[size],
         block && "w-full",
@@ -59,10 +63,11 @@ export function Button({
   );
 }
 
-type Tone = "neutral" | "accent" | "up" | "down" | "gold" | "live";
+type Tone = "neutral" | "accent" | "monad" | "up" | "down" | "gold" | "live";
 const TONES: Record<Tone, string> = {
   neutral: "bg-white/5 text-zinc-400 ring-white/10",
-  accent: "bg-accent/15 text-violet-300 ring-accent/30",
+  accent: "bg-accent/15 text-blue-300 ring-accent/30",
+  monad: "bg-monad/15 text-violet-300 ring-monad/30",
   up: "bg-up/10 text-up ring-up/25",
   down: "bg-down/10 text-down ring-down/25",
   gold: "bg-gold/10 text-gold ring-gold/25",
@@ -102,14 +107,14 @@ export function Segmented<T extends string | number>({
   className?: string;
 }) {
   return (
-    <div className={cx("flex gap-1 rounded-xl bg-white/5 p-1 ring-1 ring-inset ring-white/5", className)}>
+    <div className={cx("flex gap-1 rounded-lg bg-surface-2 p-1", className)}>
       {options.map((o) => (
         <button
           key={String(o.value)}
           onClick={() => onChange(o.value)}
           className={cx(
-            "flex-1 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition",
-            o.value === value ? "bg-zinc-100 text-zinc-950 shadow" : "text-zinc-400 hover:text-zinc-100",
+            "flex-1 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition",
+            o.value === value ? "bg-[#33425a] text-white" : "text-ink-2 hover:text-zinc-100",
           )}
         >
           {o.label}
@@ -122,9 +127,9 @@ export function Segmented<T extends string | number>({
 export function Stat({ label, value, sub, className }: { label: ReactNode; value: ReactNode; sub?: ReactNode; className?: string }) {
   return (
     <div className={cx("min-w-0", className)}>
-      <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">{label}</div>
+      <div className="text-[11px] font-medium uppercase tracking-wider text-ink-2">{label}</div>
       <div className="mt-0.5 truncate text-lg font-semibold tabular-nums text-zinc-100">{value}</div>
-      {sub && <div className="text-xs text-zinc-500">{sub}</div>}
+      {sub && <div className="text-xs text-ink-2">{sub}</div>}
     </div>
   );
 }
@@ -133,7 +138,7 @@ export function Sheet({ onClose, children, accent }: { onClose: () => void; chil
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-sm animate-fade-in" onClick={onClose}>
       <div
-        className="w-full max-w-md rounded-t-3xl border-t border-line bg-zinc-900 px-4 pb-[calc(20px+env(safe-area-inset-bottom))] pt-2 shadow-2xl animate-sheet-up"
+        className="w-full max-w-md rounded-t-2xl border-t border-line bg-surface px-4 pb-[calc(20px+env(safe-area-inset-bottom))] pt-2 shadow-2xl animate-sheet-up"
         style={accent ? { boxShadow: `0 -1px 0 ${accent}` } : undefined}
         onClick={(e) => e.stopPropagation()}
       >
@@ -148,7 +153,38 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
   return (
     <div className="px-6 py-10 text-center">
       <div className="text-sm font-semibold text-zinc-300">{title}</div>
-      {children && <div className="mt-1 text-xs text-zinc-500">{children}</div>}
+      {children && <div className="mt-1 text-xs text-ink-2">{children}</div>}
+    </div>
+  );
+}
+
+/** Underlined tabs (category bar / order side). `tone` colours the active tab. */
+export function Tabs<T extends string>({
+  value,
+  options,
+  onChange,
+  className,
+}: {
+  value: T;
+  options: { value: T; label: ReactNode; tone?: "up" | "down" }[];
+  onChange: (v: T) => void;
+  className?: string;
+}) {
+  return (
+    <div className={cx("flex gap-5 border-b border-line", className)}>
+      {options.map((o) => {
+        const on = o.value === value;
+        const color = o.tone === "up" ? "text-up border-up" : o.tone === "down" ? "text-down border-down" : "text-zinc-50 border-zinc-50";
+        return (
+          <button
+            key={o.value}
+            onClick={() => onChange(o.value)}
+            className={cx("-mb-px border-b-2 pb-2 pt-1 text-sm font-semibold transition", on ? color : "border-transparent text-ink-2 hover:text-zinc-200")}
+          >
+            {o.label}
+          </button>
+        );
+      })}
     </div>
   );
 }
