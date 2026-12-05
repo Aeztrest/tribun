@@ -20,6 +20,9 @@ const config: HardhatUserConfig = {
     settings: { optimizer: { enabled: true, runs: 200 }, viaIR: true, evmVersion: "cancun" },
   },
   networks: {
+    // Local chain that mines a block every 400 ms, like Monad, so the 25-block snapshot behaves the same.
+    hardhat: { mining: { auto: true, interval: 400 } },
+    localhost: { url: "http://127.0.0.1:8545" },
     monadTestnet: {
       url: process.env.MONAD_RPC_URL || "https://testnet-rpc.monad.xyz",
       chainId: 10143,

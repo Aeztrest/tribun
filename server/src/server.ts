@@ -1,0 +1,283 @@
+import * as http from "node:http";
+import { WebSocketServer, WebSocket } from "ws";
+import { formatEther, parseEther, parseEventLogs, isAddress, type Address, type Hex } from "viem";
+import {
+  abi,
+  chain,
+  deployerAccount,
+  deployment,
+  EVENT_KINDS,
+  match,
+  NETWORK,
+  oracleAccount,
+  PORT,
+  publicClient,
+  walletFor,
+  type MatchEventSpec,
+} from "./config.js";
+import { send, write } from "./tx.js";
+import { Bots } from "./bots.js";
+
+// ---- Replay state ---------------------------------------------------------------------
+
+type FeedItem = MatchEventSpec & {
+  team: "home" | "away";
+  playerName: string;
+  txHash?: Hex;
+  ms?: number;
+  sync?: boolean;
+  dividend?: string; // MON
+  snapshotBlock?: number;
+  error?: string;
+};
+
+type Status = "pre" | "live" | "paused" | "ended";
+
+const MATCH_END_MINUTE = 94;
+const oracle = walletFor(oracleAccount);
+const deployer = walletFor(deployerAccount);
+const market = deployment.address;
+const playersById = new Map(match.players.map((p) => [p.id, p]));
+
+const state = {
+  matchId: deployment.matchId,
+  status: "pre" as Status,
+  clock: 0, // game seconds
+  speed: Number(process.env.SPEED || 30), // game seconds per real second
+  score: { home: 0, away: 0 },
+  feed: [] as FeedItem[],
+  nextIndex: 0,
+  busy: false,
+};
+
+const bots = new Bots(Number(process.env.BOTS ?? (NETWORK === "localhost" ? 20 : 0)));
+
+async function chainStatus(id: number): Promise<number> {
+  return Number(await publicClient.readContract({ address: market, abi, functionName: "matchStatus", args: [BigInt(id)] }));
+}
+
+async function locateCurrentMatch() {
+  let id = deployment.matchId;
+  while ((await chainStatus(id + 1)) !== 0) id++;
+  state.matchId = id;
+  const s = await chainStatus(id);
+  state.status = s === 1 ? "pre" : s === 2 ? "paused" : "ended";
+}
+
+async function newMatch() {
+  let id = state.matchId + 1;
+  while ((await chainStatus(id)) !== 0) id++;
+  await write(deployer, {
+    address: market,
+    abi,
+    functionName: "createMatch",
+    args: [BigInt(id), match.players.map((p) => BigInt(p.id))],
+  });
+  Object.assign(state, { matchId: id, status: "pre", clock: 0, score: { home: 0, away: 0 }, feed: [], nextIndex: 0 });
+  broadcast();
+}
+
+async function start() {
+  if (state.status === "ended") await newMatch();
+  if ((await chainStatus(state.matchId)) === 1) {
+    await write(oracle, { address: market, abi, functionName: "setMatchStatus", args: [BigInt(state.matchId), 2] });
+  }
+  state.status = "live";
+  broadcast();
+}
+
+async function postNext() {
+  const spec = match.events[state.nextIndex];
+  const player = playersById.get(spec.player)!;
+  const item: FeedItem = { ...spec, team: player.team, playerName: player.name };
+  state.nextIndex++;
+  if (spec.kind === "Goal") state.score[player.team]++;
+  if (spec.kind === "OwnGoal") state.score[player.team === "home" ? "away" : "home"]++;
+  state.feed.unshift(item);
+  broadcast({ type: "event", item });
+
+  try {
+    const sent = await write(oracle, {
+      address: market,
+      abi,
+      functionName: "postEvent",
+      args: [BigInt(state.matchId), BigInt(spec.player), EVENT_KINDS.indexOf(spec.kind), spec.minute],
+    });
+    const [log] = parseEventLogs({ abi, logs: sent.receipt.logs, eventName: "MatchEvent" }) as any[];
+    Object.assign(item, {
+      txHash: sent.receipt.transactionHash,
+      ms: sent.ms,
+      sync: sent.sync,
+      dividend: log ? formatEther(log.args.dividend) : "0",
+      snapshotBlock: log ? Number(log.args.snapshotBlock) : undefined,
+    });
+    console.log(`${spec.minute}' ${spec.kind.padEnd(10)} ${player.name.padEnd(14)} dividend ${item.dividend} MON  ${sent.ms} ms`);
+  } catch (e: any) {
+    item.error = e?.shortMessage || String(e);
+    console.error(`postEvent failed: ${item.error}`);
+  }
+  broadcast({ type: "event-confirmed", item });
+  bots.react(spec);
+}
+
+async function tick(dtSeconds: number) {
+  if (state.status !== "live") return;
+  state.clock += dtSeconds * state.speed;
+  if (!state.busy && state.nextIndex < match.events.length && match.events[state.nextIndex].minute * 60 <= state.clock) {
+    state.busy = true;
+    try {
+      while (state.nextIndex < match.events.length && match.events[state.nextIndex].minute * 60 <= state.clock) {
+        await postNext();
+      }
+    } finally {
+      state.busy = false;
+    }
+  }
+  if (!state.busy && state.nextIndex >= match.events.length && state.clock >= MATCH_END_MINUTE * 60) {
+    state.status = "ended";
+    state.clock = MATCH_END_MINUTE * 60;
+    broadcast();
+    try {
+      await write(oracle, { address: market, abi, functionName: "setMatchStatus", args: [BigInt(state.matchId), 3] });
+    } catch (e: any) {
+      console.error(`end match failed: ${e?.shortMessage || e}`);
+    }
+  }
+}
+
+function skipToNextGoal(leadRealSeconds = 20) {
+  const next = match.events.slice(state.nextIndex).find((e) => e.kind === "Goal");
+  if (!next) return;
+  state.clock = Math.max(state.clock, next.minute * 60 - leadRealSeconds * state.speed);
+}
+
+// ---- Faucet for the browser wallets ---------------------------------------------------
+
+const funded = new Set<string>();
+const FAUCET_AMOUNT = parseEther(process.env.FAUCET_AMOUNT || (NETWORK === "localhost" ? "20" : "0.5"));
+let faucetQueue: Promise<unknown> = Promise.resolve();
+
+async function fund(address: Address) {
+  const k = address.toLowerCase();
+  if (funded.has(k)) throw new Error("Bu cüzdan zaten dolduruldu.");
+  funded.add(k);
+  const job = faucetQueue.then(() => send(deployer, address, FAUCET_AMOUNT));
+  faucetQueue = job.catch(() => undefined);
+  try {
+    const r = await job;
+    return { txHash: r.transactionHash, amount: formatEther(FAUCET_AMOUNT) };
+  } catch (e) {
+    funded.delete(k);
+    throw e;
+  }
+}
+
+// ---- HTTP + WebSocket -----------------------------------------------------------------
+
+function snapshot() {
+  const { busy, nextIndex, ...rest } = state;
+  return {
+    ...rest,
+    minute: Math.min(Math.floor(state.clock / 60), MATCH_END_MINUTE),
+    second: Math.floor(state.clock % 60),
+    nextEventMinute: match.events[nextIndex]?.minute ?? null,
+    network: NETWORK,
+  };
+}
+
+const sockets = new Set<WebSocket>();
+function broadcast(extra?: object) {
+  const msg = JSON.stringify({ type: "state", state: snapshot() });
+  for (const ws of sockets) if (ws.readyState === WebSocket.OPEN) ws.send(msg);
+  if (extra) {
+    const m2 = JSON.stringify(extra);
+    for (const ws of sockets) if (ws.readyState === WebSocket.OPEN) ws.send(m2);
+  }
+}
+
+function publicConfig() {
+  return {
+    network: NETWORK,
+    chainId: chain.id,
+    chainName: chain.name,
+    rpcUrl: NETWORK === "localhost" ? "http://127.0.0.1:8545" : process.env.PUBLIC_RPC_URL || "https://testnet-rpc.monad.xyz",
+    explorer: NETWORK === "localhost" ? null : "https://testnet.monadscan.com",
+    address: market,
+    startBlock: deployment.startBlock,
+    match,
+    abi,
+    bots: bots.addresses(),
+    oracle: oracleAccount.address,
+    snapshotDelay: 25,
+  };
+}
+
+async function readBody(req: http.IncomingMessage): Promise<any> {
+  let raw = "";
+  for await (const chunk of req) raw += chunk;
+  return raw ? JSON.parse(raw) : {};
+}
+
+const server = http.createServer(async (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Headers", "content-type");
+  if (req.method === "OPTIONS") return res.end();
+  const reply = (code: number, body: unknown) => {
+    res.writeHead(code, { "content-type": "application/json" });
+    res.end(JSON.stringify(body));
+  };
+  try {
+    const url = (req.url || "/").replace(/^\/api/, "");
+    if (req.method === "GET" && url === "/config") return reply(200, publicConfig());
+    if (req.method === "GET" && url === "/state") return reply(200, snapshot());
+    if (req.method === "POST" && url === "/fund") {
+      const { address } = await readBody(req);
+      if (!isAddress(address)) return reply(400, { error: "Geçersiz adres" });
+      return reply(200, await fund(address));
+    }
+    if (req.method === "POST" && url === "/control") {
+      const { action, value } = await readBody(req);
+      if (action === "start") await start();
+      else if (action === "pause" && state.status === "live") state.status = "paused";
+      else if (action === "resume" && state.status === "paused") state.status = "live";
+      else if (action === "speed" && Number(value) > 0) state.speed = Number(value);
+      else if (action === "skip") skipToNextGoal(Number(value) || 20);
+      else if (action === "new") await newMatch();
+      else if (action === "bots") bots.setEnabled(Boolean(value));
+      else return reply(400, { error: `Bilinmeyen komut: ${action}` });
+      broadcast();
+      return reply(200, snapshot());
+    }
+    reply(404, { error: "not found" });
+  } catch (e: any) {
+    reply(500, { error: e?.shortMessage || e?.message || String(e) });
+  }
+});
+
+const wss = new WebSocketServer({ server, path: "/ws" });
+wss.on("connection", (ws) => {
+  sockets.add(ws);
+  ws.send(JSON.stringify({ type: "state", state: snapshot() }));
+  ws.on("close", () => sockets.delete(ws));
+});
+
+async function main() {
+  await locateCurrentMatch();
+  await bots.init();
+  server.listen(PORT, () => {
+    console.log(`Tribün server on http://localhost:${PORT}  (${NETWORK}, market ${market}, match ${state.matchId})`);
+  });
+  let last = performance.now();
+  setInterval(() => {
+    const now = performance.now();
+    const dt = (now - last) / 1000;
+    last = now;
+    void tick(dt);
+  }, 100);
+  setInterval(() => broadcast(), 500);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

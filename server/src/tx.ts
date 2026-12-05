@@ -1,0 +1,34 @@
+import type { Abi, Account, Address, TransactionReceipt, WalletClient } from "viem";
+import { publicClient } from "./config.js";
+
+// Monad returns the receipt in the same call (eth_sendRawTransactionSync). The local Hardhat
+// node does not know that method, so we fall back to send + wait once and remember it.
+let syncSupported = true;
+
+export type SentTx = { receipt: TransactionReceipt; ms: number; sync: boolean };
+
+export async function write(
+  wallet: WalletClient,
+  params: { address: Address; abi: Abi; functionName: string; args?: readonly unknown[]; value?: bigint },
+): Promise<SentTx> {
+  const started = performance.now();
+  const base = { ...params, account: wallet.account as Account, chain: wallet.chain } as any;
+  if (syncSupported) {
+    try {
+      const receipt = (await (wallet as any).writeContractSync(base)) as TransactionReceipt;
+      return { receipt, ms: Math.round(performance.now() - started), sync: true };
+    } catch (e: any) {
+      const msg = String(e?.details || e?.shortMessage || e?.message || e);
+      if (!/sendRawTransactionSync|method.*not.*(found|supported|exist)|-32601|does not exist/i.test(msg)) throw e;
+      syncSupported = false;
+    }
+  }
+  const hash = await wallet.writeContract(base);
+  const receipt = await publicClient.waitForTransactionReceipt({ hash, pollingInterval: 100 });
+  return { receipt, ms: Math.round(performance.now() - started), sync: false };
+}
+
+export async function send(wallet: WalletClient, to: Address, value: bigint): Promise<TransactionReceipt> {
+  const hash = await wallet.sendTransaction({ to, value, account: wallet.account as Account, chain: wallet.chain });
+  return publicClient.waitForTransactionReceipt({ hash, pollingInterval: 100 });
+}
